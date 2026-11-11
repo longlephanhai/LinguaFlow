@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  IsArray,
   IsIn,
   IsNotEmpty,
   IsNumber,
@@ -74,6 +75,11 @@ export class SaveOccurrenceDto {
   @IsOptional()
   @MaxLength(500)
   selectedText?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  tags?: string[];
 
   @IsOptional()
   @ValidateNested()

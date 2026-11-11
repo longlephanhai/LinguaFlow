@@ -20,6 +20,7 @@ export interface DueOccurrence {
   example: string;
   sourceUrl: string;
   sourceTitle: string | null;
+  tags?: string[];
   mediaMetadata?: MediaMetadata | null;
   review?: {
     easeFactor: number;

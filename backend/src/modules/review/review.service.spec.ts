@@ -56,6 +56,7 @@ describe('ReviewService', () => {
           meaningId: {
             definition: 'Present everywhere',
             example: 'Smartphones are ubiquitous.',
+            tags: ['#preposition-of-movement'],
           },
           review: {
             easeFactor: 2.5,
@@ -91,6 +92,7 @@ describe('ReviewService', () => {
         lemma: 'ubiquitous',
         partOfSpeech: 'adjective',
         meaning: 'Present everywhere',
+        tags: ['#preposition-of-movement'],
         sentence: 'Smartphones are ubiquitous.',
         mediaMetadata: null,
       });

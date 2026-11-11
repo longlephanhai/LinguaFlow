@@ -55,6 +55,7 @@ export class ReviewService {
         meaning: meaning?.definition ?? '',
         definition: meaning?.definition ?? '',
         example: meaning?.example ?? '',
+        tags: meaning?.tags ?? [],
         sourceUrl: occ.sourceUrl,
         sourceTitle: occ.sourceTitle,
         mediaMetadata: occ.mediaMetadata

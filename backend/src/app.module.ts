@@ -19,6 +19,7 @@ import { DictationModule } from './modules/dictation/dictation.module.js';
 import { ShadowingModule } from './modules/shadowing/shadowing.module.js';
 import { ReaderModule } from './modules/reader/reader.module.js';
 import { VoiceModule } from './modules/voice/voice.module.js';
+import { SpatialModule } from './modules/spatial/spatial.module.js';
 
 @Module({
   imports: [
@@ -48,6 +49,7 @@ import { VoiceModule } from './modules/voice/voice.module.js';
     ShadowingModule,
     ReaderModule,
     VoiceModule,
+    SpatialModule,
   ],
   controllers: [AppController],
   providers: [AppService],

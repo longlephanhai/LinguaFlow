@@ -18,6 +18,9 @@ export class Meaning extends Document {
   @Prop({ default: 'gemini-2.0-flash' })
   aiModel: string;
 
+  @Prop({ type: [String], default: [] })
+  tags: string[];
+
   @Prop({ default: false, index: true })
   isDeleted: boolean;
 
@@ -30,3 +33,4 @@ export const MeaningSchema = SchemaFactory.createForClass(Meaning);
 // Compound indexes
 MeaningSchema.index({ vocabularyItemId: 1, isDeleted: 1 });
 MeaningSchema.index({ userId: 1, isDeleted: 1 });
+MeaningSchema.index({ tags: 1 });

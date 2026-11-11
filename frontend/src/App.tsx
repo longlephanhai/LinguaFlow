@@ -13,6 +13,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import { VideoStudyRoomPage } from './pages/VideoStudyRoomPage';
 import { ReaderPage } from './pages/ReaderPage';
 import { ConversationPage } from './pages/ConversationPage';
+import { SpatialSandboxPage } from './pages/SpatialSandboxPage';
 import { AppLayout } from './components/layout/AppLayout';
 import './App.css';
 
@@ -38,6 +39,8 @@ function App() {
               <Route path="/quiz" element={<QuizPage />} />
               <Route path="/chat" element={<ChatPage />} />
               <Route path="/writing" element={<WritingPage />} />
+              <Route path="/spatial" element={<SpatialSandboxPage />} />
+              <Route path="/sandbox" element={<Navigate to="/spatial" replace />} />
               <Route path="/video" element={<VideoStudyRoomPage />} />
               <Route path="/study-room" element={<Navigate to="/video" replace />} />
               <Route path="/settings" element={<SettingsPage />} />

@@ -52,14 +52,14 @@ Request: `{ "selectedText": "scale", "contextText": "...we need to scale this sy
 Response: `{ "meaning": "to increase in size or amount proportionally", "example": "The startup needs to scale its infrastructure.", "cached": false }`
 
 **`POST /vocabulary/occurrences`** — Save step (creates item/meaning/occurrence chain as needed)
-Request: `{ "lemma": "scale", "meaning": "...", "example": "...", "sentence": "...", "sourceUrl": "...", "mediaMetadata"?: { "provider": "youtube" | "netflix", "videoId": "...", "timestampSeconds": 102, "videoTitle": "..." } }`
+Request: `{ "lemma": "scale", "meaning": "...", "example": "...", "sentence": "...", "sourceUrl": "...", "tags"?: ["#preposition-of-movement"], "mediaMetadata"?: { "provider": "youtube" | "netflix", "videoId": "...", "timestampSeconds": 102, "videoTitle": "..." } }`
 Response: `{ "occurrenceId": "...", "vocabularyItemId": "...", "meaningId": "..." }`
 
 **`GET /vocabulary`** — list grouped by item
 Response: `{ "items": [{ "id": "...", "lemma": "scale", "meaningsCount": 2, "occurrencesCount": 3 }] }`
 
 **`GET /vocabulary/:itemId/occurrences`**
-Response: `{ "occurrences": [{ "id": "...", "sentence": "...", "sourceUrl": "...", "meaning": "...", "capturedAt": "..." }] }`
+Response: `{ "occurrences": [{ "id": "...", "sentence": "...", "sourceUrl": "...", "meaning": "...", "example": "...", "tags": ["#preposition-of-movement"], "capturedAt": "..." }] }`
 
 **`PATCH /vocabulary/occurrences/:id`**
 Request: `{ "sentence"?: "...", "meaning"?: "..." }` → `{ "success": true }`
@@ -69,7 +69,7 @@ Request: `{ "sentence"?: "...", "meaning"?: "..." }` → `{ "success": true }`
 ## Review
 
 **`GET /review/due`**
-Response: `{ "occurrences": [{ "id": "...", "lemma": "scale", "partOfSpeech": "verb", "selectedText": "scaling", "sentence": "...", "meaning": "...", "example": "...", "sourceUrl": "...", "sourceTitle": "...", "mediaMetadata": { "provider": "youtube", "videoId": "...", "timestampSeconds": 102, "videoTitle": "..." } | null }] }`
+Response: `{ "occurrences": [{ "id": "...", "lemma": "scale", "partOfSpeech": "verb", "selectedText": "scaling", "sentence": "...", "meaning": "...", "example": "...", "tags": ["#preposition-of-movement"], "sourceUrl": "...", "sourceTitle": "...", "mediaMetadata": { "provider": "youtube", "videoId": "...", "timestampSeconds": 102, "videoTitle": "..." } | null }] }`
 
 **`POST /review/:occurrenceId/result`**
 Request: `{ "remembered": true }`
@@ -353,6 +353,43 @@ Response: `{ "success": true }`
 **`POST /reader/batch-save`** — commit selected words from reader into 3-layer vocabulary bank
 Request: `{ "articleId": "...", "items": [{ "lemma": "ubiquitous", "meaning": "present or found everywhere", "contextSentence": "Remote collaboration tools have become ubiquitous..." }] }`
 Response: `{ "savedCount": 1, "occurrences": [{ "id": "...", "lemma": "ubiquitous" }] }`
+
+## 3D Spatial Preposition & Action Sandbox (Phase 3)
+
+**`GET /spatial/scenarios`** (Bearer token required)
+Returns the curated spatial preposition catalog (7 core movement scenarios and interactive visual quizzes).
+
+Response:
+```json
+{
+  "scenarios": [
+    {
+      "id": "walk-along",
+      "targetLemma": "walk along",
+      "preposition": "along",
+      "verb": "walk",
+      "title": "Walk along the road / riverbank",
+      "description": "Moving in a constant direction parallel to a line or long boundary.",
+      "props": ["road", "pavement", "trees"],
+      "cameraPreset": {
+        "position": [0, 5, 10],
+        "target": [0, 0, 0]
+      },
+      "spatialVectors": {
+        "start": [-6, 0, 0],
+        "end": [6, 0, 0],
+        "trajectory": "linear_x"
+      },
+      "quiz": {
+        "question": "Which preposition describes moving alongside the pathway from start to finish?",
+        "options": ["along", "across", "through", "under"],
+        "correctAnswer": "along",
+        "explanation": "'Along' is used for movement following the length or continuous line of a road, river, or wall."
+      }
+    }
+  ]
+}
+```
 
 ## Error Codes (non-exhaustive, extend as needed)
 

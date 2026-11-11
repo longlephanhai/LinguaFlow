@@ -30,8 +30,11 @@ import {
   IconWifiOff,
   IconCloudUpload,
   IconDownload,
+  IconView360,
 } from '@tabler/icons-react';
 import { reviewApi, type DueOccurrence } from '../lib/review.api';
+import { SpatialModal } from '../components/spatial/SpatialModal';
+import { SPATIAL_SCENARIOS } from '../data/spatial-scenarios.data';
 import {
   cacheDueCards,
   getCachedDueCards,
@@ -70,6 +73,7 @@ export function FlashcardPage() {
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
+  const [spatialModalOpen, setSpatialModalOpen] = useState(false);
 
   const fetchDueCards = useCallback(async () => {
     setLoading(true);
@@ -199,6 +203,17 @@ export function FlashcardPage() {
 
   const currentCard = cards[currentIndex];
   const totalCards = cards.length;
+
+  const matchedSpatialScenario = currentCard
+    ? SPATIAL_SCENARIOS.find(
+        (s) =>
+          s.targetLemma.toLowerCase() === currentCard.lemma?.toLowerCase() ||
+          s.preposition.toLowerCase() === currentCard.lemma?.toLowerCase() ||
+          (currentCard.tags &&
+            (currentCard.tags.includes('#preposition-of-movement') ||
+              currentCard.tags.includes('#directional-verb')))
+      )
+    : undefined;
 
   const handleShowMeaning = () => {
     setIsFlipped(true);
@@ -501,6 +516,18 @@ export function FlashcardPage() {
                 Streak: {currentCard.review.repetitions} | {currentCard.review.intervalDays}d interval
               </Badge>
             )}
+            {matchedSpatialScenario && (
+              <Badge
+                variant="gradient"
+                gradient={{ from: 'indigo', to: 'cyan' }}
+                size="sm"
+                leftSection={<IconView360 size="0.8rem" />}
+                style={{ cursor: 'pointer' }}
+                onClick={() => setSpatialModalOpen(true)}
+              >
+                3D Spatial Demo
+              </Badge>
+            )}
           </Group>
 
           <Tooltip label="Suspend this card (pause reviews)">
@@ -715,6 +742,14 @@ export function FlashcardPage() {
           </Group>
         )}
       </Box>
+
+      {matchedSpatialScenario && (
+        <SpatialModal
+          opened={spatialModalOpen}
+          onClose={() => setSpatialModalOpen(false)}
+          scenario={matchedSpatialScenario}
+        />
+      )}
     </Stack>
   );
 }

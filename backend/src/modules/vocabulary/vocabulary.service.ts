@@ -63,10 +63,22 @@ export class VocabularyService {
     });
 
     if (meaning) {
+      let shouldSave = false;
       if (meaning.isDeleted) {
         meaning.isDeleted = false;
         meaning.deletedAt = null;
-        if (dto.example) meaning.example = dto.example;
+        shouldSave = true;
+      }
+      if (dto.example) {
+        meaning.example = dto.example;
+        shouldSave = true;
+      }
+      if (dto.tags && dto.tags.length > 0) {
+        const existingTags = meaning.tags || [];
+        meaning.tags = Array.from(new Set([...existingTags, ...dto.tags]));
+        shouldSave = true;
+      }
+      if (shouldSave) {
         await meaning.save();
       }
     } else {
@@ -75,6 +87,7 @@ export class VocabularyService {
         userId: userObjectId,
         definition: definitionNormalized,
         example: dto.example?.trim() || '',
+        tags: dto.tags || [],
         aiModel: 'gemini-2.0-flash',
       });
     }
@@ -209,6 +222,7 @@ export class VocabularyService {
           meaning: meaning?.definition || '',
           definition: meaning?.definition || '',
           example: meaning?.example || '',
+          tags: meaning?.tags || [],
           capturedAt: occ.capturedAt,
           review: occ.review,
           mediaMetadata: occ.mediaMetadata || null,

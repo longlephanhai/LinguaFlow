@@ -26,6 +26,7 @@ export interface OccurrenceItem {
   meaning: string;
   definition: string;
   example: string;
+  tags?: string[];
   capturedAt: string;
   review?: {
     easeFactor: number;

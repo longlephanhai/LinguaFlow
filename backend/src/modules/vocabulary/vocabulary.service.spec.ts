@@ -123,6 +123,42 @@ describe('VocabularyService', () => {
       });
     });
 
+    it('should save tags when provided with new Meaning', async () => {
+      mockVocabItemModel.findOne.mockResolvedValue(null);
+      mockVocabItemModel.create.mockResolvedValue({
+        _id: mockItemId,
+        lemma: 'walk along',
+      });
+
+      mockMeaningModel.findOne.mockResolvedValue(null);
+      mockMeaningModel.create.mockResolvedValue({
+        _id: mockMeaningId,
+        definition: 'move parallel to boundary',
+        tags: ['#preposition-of-movement'],
+      });
+
+      mockOccurrenceModel.create.mockResolvedValue({
+        _id: mockOccId,
+      });
+
+      await service.saveOccurrence(
+        {
+          lemma: 'walk along',
+          meaning: 'move parallel to boundary',
+          sentence: 'We walk along the river.',
+          sourceUrl: 'https://example.com',
+          tags: ['#preposition-of-movement'],
+        },
+        mockUserId,
+      );
+
+      expect(mockMeaningModel.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tags: ['#preposition-of-movement'],
+        }),
+      );
+    });
+
     it('should reuse existing VocabularyItem and Meaning if they already exist', async () => {
       const existingItem = {
         _id: mockItemId,
@@ -207,7 +243,7 @@ describe('VocabularyService', () => {
             selectedText: 'sample',
             sourceUrl: 'https://example.com',
             sourceTitle: 'Example',
-            meaningId: { definition: 'Sample def', example: 'Sample ex' },
+            meaningId: { definition: 'Sample def', example: 'Sample ex', tags: ['#preposition-of-movement'] },
             capturedAt: new Date(),
           },
         ]),
@@ -217,6 +253,7 @@ describe('VocabularyService', () => {
       expect(result.occurrences).toHaveLength(1);
       expect(result.occurrences[0].sentence).toBe('Sample sentence');
       expect(result.occurrences[0].meaning).toBe('Sample def');
+      expect(result.occurrences[0].tags).toEqual(['#preposition-of-movement']);
     });
 
     it('should throw NotFoundException if vocabulary item does not exist', async () => {

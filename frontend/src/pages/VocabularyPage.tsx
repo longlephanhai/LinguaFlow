@@ -32,12 +32,15 @@ import {
   IconAlertCircle,
   IconEye,
   IconQuote,
+  IconView360,
 } from '@tabler/icons-react';
 import {
   vocabularyApi,
   type VocabularyItem,
   type OccurrenceItem,
 } from '../lib/vocabulary.api';
+import { SpatialModal } from '../components/spatial/SpatialModal';
+import { SPATIAL_SCENARIOS } from '../data/spatial-scenarios.data';
 
 export function VocabularyPage() {
   const [items, setItems] = useState<VocabularyItem[]>([]);
@@ -63,6 +66,8 @@ export function VocabularyPage() {
   const [selectedItem, setSelectedItem] = useState<VocabularyItem | null>(null);
   const [occurrences, setOccurrences] = useState<OccurrenceItem[]>([]);
   const [occurrencesLoading, setOccurrencesLoading] = useState(false);
+  const [spatialModalOpen, setSpatialModalOpen] = useState(false);
+  const [activeSpatialScenario, setActiveSpatialScenario] = useState<(typeof SPATIAL_SCENARIOS)[0] | null>(null);
 
   // Fetch vocabulary list
   const fetchVocabulary = useCallback(async () => {
@@ -416,17 +421,44 @@ export function VocabularyPage() {
             <Text size="xs" c="dimmed">
               Captured Context & Sentences ({occurrences.length})
             </Text>
-            {occurrences.map((occ, idx) => (
-              <Card key={occ.id || idx} withBorder radius="md" p="md">
-                <Stack gap="xs">
-                  <Group justify="space-between" align="flex-start">
-                    <Badge color="cyan" variant="outline" size="xs">
-                      Meaning
-                    </Badge>
-                    <Text size="xs" c="dimmed">
-                      {new Date(occ.capturedAt).toLocaleDateString()}
-                    </Text>
-                  </Group>
+            {occurrences.map((occ, idx) => {
+              const occSpatial = SPATIAL_SCENARIOS.find(
+                (s) =>
+                  s.targetLemma.toLowerCase() === selectedItem?.lemma?.toLowerCase() ||
+                  s.preposition.toLowerCase() === selectedItem?.lemma?.toLowerCase() ||
+                  (occ.tags &&
+                    (occ.tags.includes('#preposition-of-movement') ||
+                      occ.tags.includes('#directional-verb')))
+              );
+              return (
+                <Card key={occ.id || idx} withBorder radius="md" p="md">
+                  <Stack gap="xs">
+                    <Group justify="space-between" align="flex-start">
+                      <Group gap="xs">
+                        <Badge color="cyan" variant="outline" size="xs">
+                          Meaning
+                        </Badge>
+                        {occSpatial && (
+                          <Badge
+                            color="indigo"
+                            variant="gradient"
+                            gradient={{ from: 'indigo', to: 'cyan' }}
+                            size="xs"
+                            leftSection={<IconView360 size="0.75rem" />}
+                            style={{ cursor: 'pointer' }}
+                            onClick={() => {
+                              setActiveSpatialScenario(occSpatial);
+                              setSpatialModalOpen(true);
+                            }}
+                          >
+                            3D Demo
+                          </Badge>
+                        )}
+                      </Group>
+                      <Text size="xs" c="dimmed">
+                        {new Date(occ.capturedAt).toLocaleDateString()}
+                      </Text>
+                    </Group>
                   <Text fw={600} size="sm">
                     {occ.meaning || occ.definition}
                   </Text>
@@ -459,16 +491,25 @@ export function VocabularyPage() {
                   )}
                 </Stack>
               </Card>
-            ))}
-          </Stack>
-        ) : (
-          <Center p="xl">
-            <Text c="dimmed" size="sm">
-              No occurrences found for this word.
-            </Text>
-          </Center>
-        )}
-      </Drawer>
-    </Stack>
+            );
+          })}
+        </Stack>
+      ) : (
+        <Center p="xl">
+          <Text c="dimmed" size="sm">
+            No occurrences found for this word.
+          </Text>
+        </Center>
+      )}
+    </Drawer>
+
+    {spatialModalOpen && (
+      <SpatialModal
+        opened={spatialModalOpen}
+        onClose={() => setSpatialModalOpen(false)}
+        scenario={activeSpatialScenario || undefined}
+      />
+    )}
+  </Stack>
   );
 }
