@@ -317,7 +317,7 @@ Response: `{ "sessionId": "...", "accuracyScore": 92, "recordedAt": "..." }`
 ## Shadowing & Speech Evaluation (Phase 2)
 
 **`POST /shadowing/evaluate`** — evaluate speech utterance against target sentence cue
-Request: `{ "targetText": "The startup needs to scale its infrastructure.", "userAudioBase64"?: "...", "userTranscript"?: "The startup need to scale it infrastructure." }`
+Request: `{ "targetText": "The startup needs to scale its infrastructure.", "userAudioBase64"?: "data:audio/webm;base64,...", "userTranscript"?: "The startup need to scale it infrastructure.", "videoId"?: "...", "segmentIndex"?: 0 }` (supports audio payload up to `5mb` JSON limit; `userAudioBase64` is forwarded to `AiModule` multimodal evaluation when provided)
 Response: `{ "overallScore": 82, "transcribedText": "...", "wordsEvaluation": [{ "word": "The", "status": "correct", "phonemeFeedback": null }, { "word": "needs", "status": "minor_error", "phonemeFeedback": "Missing final /z/ sound" }], "generalTips": "Pay attention to third-person singular 'needs'." }`
 
 ## Scenario Conversation & Speaking Sessions (Phase 3)

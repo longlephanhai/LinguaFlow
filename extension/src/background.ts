@@ -69,6 +69,57 @@ async function authenticatedFetch(endpoint: string, options: RequestInit = {}): 
   return res;
 }
 
+async function handleAuthenticatedJsonPost(
+  endpoint: string,
+  payload: unknown,
+  fallbackError: string,
+): Promise<{ ok: true; data: unknown } | { ok: false; error: string; code: string }> {
+  try {
+    const res = await authenticatedFetch(endpoint, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+
+    let body: any = null;
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+
+    if (res.status === 401 || body?.error?.code === 'UNAUTHORIZED') {
+      return {
+        ok: false,
+        error: 'Log in via LinguaFlow extension popup to continue.',
+        code: 'UNAUTHORIZED',
+      };
+    }
+
+    if (res.ok && body?.success && body?.data !== undefined) {
+      return { ok: true, data: body.data };
+    }
+
+    return {
+      ok: false,
+      error: body?.error?.message || body?.message || fallbackError,
+      code: body?.error?.code || (res.ok ? 'API_ERROR' : `HTTP_${res.status}`),
+    };
+  } catch (err: any) {
+    if (err?.message === 'UNAUTHORIZED') {
+      return {
+        ok: false,
+        error: 'Log in via LinguaFlow extension popup to continue.',
+        code: 'UNAUTHORIZED',
+      };
+    }
+    return {
+      ok: false,
+      error: err?.message || fallbackError,
+      code: 'NETWORK_ERROR',
+    };
+  }
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const { action, payload } = message;
 
@@ -182,23 +233,72 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       method: 'POST',
       body: JSON.stringify(payload),
     })
-      .then((res) => res.json())
-      .then((body) => {
-        if (body.success && body.data) {
+      .then(async (res) => {
+        let body: any = null;
+        try {
+          body = await res.json();
+        } catch {
+          body = null;
+        }
+        if (res.status === 401 || body?.error?.code === 'UNAUTHORIZED') {
+          sendResponse({
+            success: false,
+            error: 'UNAUTHORIZED',
+            code: 'UNAUTHORIZED',
+          });
+          return;
+        }
+        if (body && body.success && body.data) {
           sendResponse({ success: true, data: body.data });
         } else {
           sendResponse({
             success: false,
-            error: body.error?.message || 'Failed to fetch transcript',
+            error: body?.error?.message || 'Failed to fetch transcript',
+            code: body?.error?.code || 'TRANSCRIPT_ERROR',
           });
         }
       })
       .catch((err) => {
+        const isUnauthorized = err.message === 'UNAUTHORIZED';
         sendResponse({
           success: false,
-          error: err.message === 'UNAUTHORIZED' ? 'UNAUTHORIZED' : err.message,
+          error: isUnauthorized ? 'UNAUTHORIZED' : err.message,
+          code: isUnauthorized ? 'UNAUTHORIZED' : 'NETWORK_ERROR',
         });
       });
+    return true;
+  }
+
+  if (action === 'RECORD_DICTATION_SESSION') {
+    handleAuthenticatedJsonPost(
+      '/dictation/sessions',
+      {
+        videoId: payload?.videoId,
+        completedSegments: payload?.completedSegments,
+        totalSegments: payload?.totalSegments,
+        accuracyScore: payload?.accuracyScore,
+        timeSpentSeconds: payload?.timeSpentSeconds,
+        mistakesCount: payload?.mistakesCount,
+      },
+      'Failed to save dictation session',
+    ).then((result) => sendResponse(result));
+    return true;
+  }
+
+  if (action === 'SHADOWING_EVALUATE') {
+    handleAuthenticatedJsonPost(
+      '/shadowing/evaluate',
+      {
+        targetText: payload?.targetText,
+        userAudioBase64: payload?.userAudioBase64,
+        userTranscript: payload?.userTranscript,
+        videoId: payload?.videoId,
+        ...(typeof payload?.segmentIndex === 'number'
+          ? { segmentIndex: payload.segmentIndex }
+          : {}),
+      },
+      'Failed to evaluate shadowing speech',
+    ).then((result) => sendResponse(result));
     return true;
   }
 

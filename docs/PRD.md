@@ -332,7 +332,14 @@ flowchart TD
 - _AC-1:_ 1-click save captures: `lemma`, in-context `meaning`, full subtitle `sentence`, `sourceUrl` with timestamp query (e.g. `&t=102s`).
 - _AC-2:_ Occurrence document saves `mediaMetadata`: `{ provider: 'youtube' | 'netflix', videoId, timestampSeconds, videoTitle }`.
 
-### 6.10 Video Dictation Practice (Listening) — P2
+**FR-VIDEO-005: In-Page YouTube Study Panel (Watch / Dictation / Shadowing)**
+- Extension injects a collapsible 3-mode Study Panel directly into `youtube.com/watch*` pages (docked in the right sidebar or floating toggle) so learners can practice listening and speaking without leaving YouTube.
+- _AC-1:_ **Script (Watch) Mode** renders searchable transcript cues synced with the YouTube `<video>` element; clicking a cue seeks and plays immediately.
+- _AC-2:_ **Dictation Mode** operates on the active YouTube `<video>` cue loop, masks `#linguaflow-yt-subtitles` to prevent answer leaks, supports Keywords (blanks) & Full Sentence modes, playback speed (`0.5x`, `0.75x`, `1.0x`), Hint/Reveal, and saves progress via `POST /dictation/sessions`.
+- _AC-3:_ **Shadowing Mode** plays the native cue with auto-pause/rewind, records user microphone audio via `MediaRecorder` (`audio/webm`), sends audio via `background.ts` to `POST /shadowing/evaluate`, displays score + word breakdown, and supports A/B playback (Native cue vs My Recording via Web Audio API).
+- _AC-4:_ All DOM elements are created safely without `innerHTML`/`eval()`, keyboard typing inside the panel stops event propagation to YouTube hotkeys, and JWT tokens remain isolated in `background.ts`.
+
+### 6.10 Video Dictation Practice (Listening — Web & Extension) — P2
 
 **FR-DICT-001: Sentence Looping & Hidden Subtitles**
 - Intensive listening mode by hiding subtitle text and looping dialogue segment.
@@ -351,7 +358,7 @@ flowchart TD
 - _AC-2:_ "Hint" button reveals next un-typed character or word.
 - _AC-3:_ "Give Up / Reveal" reveals full sentence and records incomplete attempt.
 
-### 6.11 Shadowing & AI Voice Assessment (Speaking) — P2
+### 6.11 Shadowing & AI Voice Assessment (Speaking — Web & Extension) — P2
 
 **FR-SHADOW-001: Line-by-Line Recording**
 - User listens to native cue, then records their voice shadowing the sentence.

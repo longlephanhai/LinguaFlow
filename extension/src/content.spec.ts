@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   extractContextFromText,
   tokenizeSubtitleSentence,
   isYouTubeWatchPage,
   getYouTubeVideoId,
   isYouTubeCCEnabled,
+  renderMaskedSubtitleOverlay,
 } from './content.js';
 
 describe('Extension Content Script - Context Extraction', () => {
@@ -69,6 +70,11 @@ describe('Extension Content Script - YouTube URL Detection', () => {
 
     expect(isYouTubeWatchPage('https://medium.com/watch?v=123')).toBe(false);
     expect(getYouTubeVideoId('https://medium.com/watch?v=123')).toBeNull();
+
+    expect(isYouTubeWatchPage('https://notyoutube.com/watch?v=123')).toBe(false);
+    expect(isYouTubeWatchPage('https://youtube.com.evil.com/watch?v=123')).toBe(false);
+    expect(isYouTubeWatchPage('https://m.youtube.com/watch?v=123')).toBe(true);
+    expect(isYouTubeWatchPage('https://youtube.com/watch?v=123')).toBe(true);
   });
 
   it('works with global window mock when defined', () => {
@@ -116,6 +122,55 @@ describe('Extension Content Script - YouTube CC State', () => {
     };
 
     expect(isYouTubeCCEnabled()).toBe(false);
+
+    delete (globalThis as any).document;
+  });
+
+  it('renderMaskedSubtitleOverlay is idempotent and does not re-mutate DOM when already masked', () => {
+    let hasBanner = false;
+    const replaceChildrenSpy = vi.fn(() => {
+      hasBanner = false;
+    });
+    const appendChildSpy = vi.fn((node: any) => {
+      if (node?.className === 'lf-yt-masked-banner') {
+        hasBanner = true;
+      }
+    });
+    const primaryLine = {
+      replaceChildren: replaceChildrenSpy,
+      appendChild: appendChildSpy,
+      querySelector: (sel: string) => (sel === '.lf-yt-masked-banner' && hasBanner ? {} : null),
+    };
+    const secondaryLine = {
+      style: { display: '' },
+      replaceChildren: vi.fn(),
+    };
+    const container = {
+      style: { display: '' },
+      querySelector: (sel: string) => {
+        if (sel === '.lf-yt-sub-line.lf-primary') return primaryLine;
+        if (sel === '.lf-yt-sub-line.lf-secondary') return secondaryLine;
+        return null;
+      },
+    };
+    (globalThis as any).document = {
+      getElementById: (id: string) => (id === 'linguaflow-yt-subtitles' ? container : null),
+      createElement: () => ({
+        className: '',
+        type: '',
+        textContent: '',
+        appendChild: vi.fn(),
+        addEventListener: vi.fn(),
+      }),
+    };
+
+    renderMaskedSubtitleOverlay();
+    expect(hasBanner).toBe(true);
+    expect(replaceChildrenSpy).toHaveBeenCalledTimes(1);
+
+    // Second call should be a no-op because banner is already rendered
+    renderMaskedSubtitleOverlay();
+    expect(replaceChildrenSpy).toHaveBeenCalledTimes(1);
 
     delete (globalThis as any).document;
   });

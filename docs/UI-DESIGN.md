@@ -49,13 +49,18 @@
 - Study Preferences Card: Daily review goal slider (1-100), default quiz questions select, study timezone select with "Detect Local" button.
 - Account Status Card: Role badge, privacy statement, log out button.
 
-## Extension — Video Player Subtitle Overlay (Phase 2)
+## Extension — Video Player Subtitle Overlay & In-Page Study Panel (Phase 2)
 
-- Dual Subtitle bar anchored at bottom center of `<video>`.
-- Top line: English target cue with clickable word tokens.
-- Bottom line: Vietnamese translated cue.
-- Quick Widget Floating Bar: Speed button (`0.75x`, `1.0x`), A/S/D hotkey guide tooltip, Dictate toggle, Shadow toggle.
+- Dual Subtitle bar anchored at bottom center of `<video>`:
+  - Top line: English target cue with clickable word tokens.
+  - Bottom line: Vietnamese translated cue.
+  - Masked state when Dictation Mode is active (`Dictation Mode Active — Subtitles Hidden` with optional Peek button).
 - Word hover/click: Video auto-pauses, displays floating AI explanation popup with 1-click Save button (captures word + sentence + timestamp).
+- In-Page YouTube Study Panel (injected into `#secondary-inner` above recommendations, with a floating toggle pill near the player):
+  - Collapsible header with Video Title, Auth/Login status prompt (if logged out), and mode tabs: **Script**, **Dictation**, **Shadowing**.
+  - **Script Tab:** Search input + scrollable cue list with active cue highlight and click-to-seek.
+  - **Dictation Tab:** Mode toggle (`Keywords` / `Full Sentence`), playback speed (`0.5x`, `0.75x`, `1.0x`), cue loop toggle, typing input (`Enter` to check), green/red feedback pills, `Hint` / `Reveal` / `Prev` / `Next` buttons, session progress + `Save Session` button.
+  - **Shadowing Tab:** Playback speed (`0.75x`, `0.85x`, `1.0x`), Auto-pause toggle, Target Sentence card, `Smart Shadow (1-Click)` / `Listen` / `Record (3s countdown)` / `Stop & Evaluate` controls, mic permission error banner if denied, score badge (0–100) + color-coded word breakdown + `Play Native` / `Play Mine` A/B comparison.
 
 ## Web — Video Study Room (Phase 2)
 
