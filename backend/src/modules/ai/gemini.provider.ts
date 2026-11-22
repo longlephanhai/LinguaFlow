@@ -464,18 +464,37 @@ Respond ONLY with a valid JSON object matching this exact schema:
     const client = this.client || this.initClient();
     const cleanTarget = targetText.trim();
     const cleanTranscript = (userTranscript || '').trim();
+    const parsedAudio = this.parseAudioInput(userAudioBase64);
 
     if (!client) {
-      // Offline fallback comparison if no Gemini API key
+      if (!cleanTranscript) {
+        throw new HttpException(
+          {
+            success: false,
+            error: {
+              code: 'AI_PROVIDER_ERROR',
+              message: 'Gemini API key is not configured in backend/.env.',
+            },
+          },
+          HttpStatus.BAD_GATEWAY,
+        );
+      }
+      // Offline fallback comparison if no Gemini API key and transcript is present
       return this.fallbackEvaluateSpeech(cleanTarget, cleanTranscript);
     }
+
+    const transcriptSection = parsedAudio
+      ? cleanTranscript
+        ? `"${cleanTranscript}" (also listen to and evaluate the attached student audio recording directly)`
+        : '"(not provided — transcribe and evaluate directly from the attached student audio recording)"'
+      : `"${cleanTranscript || '(no audio or silent)'}"`;
 
     const prompt = `
 You are an expert English pronunciation, intonation, and speech assessment coach.
 The student is shadowing a target dialogue sentence from a video.
 
 Target reference sentence: "${cleanTarget}"
-Student transcribed speech: "${cleanTranscript || '(no audio or silent)'}"
+Student transcribed speech: ${transcriptSection}
 
 Evaluate the student's pronunciation, word completeness, and speech accuracy:
 1. "overallScore": an integer from 0 to 100 representing overall pronunciation and speech accuracy.
@@ -488,6 +507,10 @@ Evaluate the student's pronunciation, word completeness, and speech accuracy:
 
 Respond ONLY with a valid JSON object matching the schema above.
 `;
+
+    const contents = parsedAudio
+      ? [{ text: prompt }, { inlineData: parsedAudio }]
+      : prompt;
 
     const candidateModels = Array.from(
       new Set([
@@ -505,7 +528,7 @@ Respond ONLY with a valid JSON object matching the schema above.
       try {
         const callPromise = client.models.generateContent({
           model,
-          contents: prompt,
+          contents,
           config: {
             responseMimeType: 'application/json',
           },
@@ -540,7 +563,7 @@ Respond ONLY with a valid JSON object matching the schema above.
         }));
 
         if (wordsEvaluation.length === 0) {
-          return this.fallbackEvaluateSpeech(cleanTarget, cleanTranscript);
+          throw new Error('AI returned empty wordsEvaluation');
         }
 
         return {
@@ -555,8 +578,52 @@ Respond ONLY with a valid JSON object matching the schema above.
       }
     }
 
-    this.logger.warn(`All candidate Gemini models failed for speech evaluation: ${lastError?.message}. Using algorithmic fallback.`);
-    return this.fallbackEvaluateSpeech(cleanTarget, cleanTranscript);
+    if (cleanTranscript) {
+      this.logger.warn(`All candidate Gemini models failed for speech evaluation: ${lastError?.message}. Using algorithmic fallback.`);
+      return this.fallbackEvaluateSpeech(cleanTarget, cleanTranscript);
+    }
+
+    this.logger.error(`All candidate Gemini models failed for audio speech evaluation: ${lastError?.message}`);
+    throw new HttpException(
+      {
+        success: false,
+        error: {
+          code: 'AI_PROVIDER_ERROR',
+          message: lastError?.message || 'AI speech evaluation failed',
+        },
+      },
+      HttpStatus.BAD_GATEWAY,
+    );
+  }
+
+  private parseAudioInput(userAudioBase64?: string): { mimeType: string; data: string } | null {
+    const raw = (userAudioBase64 || '').trim();
+    if (!raw) {
+      return null;
+    }
+
+    const dataUrlMatch = raw.match(/^data:([^,]*);base64,([\s\S]*)$/i);
+    if (dataUrlMatch) {
+      const baseMime = dataUrlMatch[1].split(';')[0].trim().toLowerCase();
+      const data = dataUrlMatch[2].replace(/\s+/g, '');
+      if (!data) {
+        return null;
+      }
+      return {
+        mimeType: baseMime.startsWith('audio/') ? baseMime : 'audio/webm',
+        data,
+      };
+    }
+
+    const data = raw.replace(/\s+/g, '');
+    if (!data) {
+      return null;
+    }
+
+    return {
+      mimeType: 'audio/webm',
+      data,
+    };
   }
 
   private fallbackEvaluateSpeech(targetText: string, userTranscript: string): SpeechEvaluationResult {

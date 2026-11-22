@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { ValidationPipe } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AppModule } from '../src/app.module.js';
@@ -11,7 +12,7 @@ import { TransformInterceptor } from '../src/core/interceptors/transform.interce
 import { AllExceptionsFilter } from '../src/core/filters/all-exceptions.filter.js';
 
 describe('Study Room Endpoints (e2e)', () => {
-  let app: INestApplication;
+  let app: NestExpressApplication;
   let mockDictationService: any;
   let mockShadowingService: any;
 
@@ -46,7 +47,9 @@ describe('Study Room Endpoints (e2e)', () => {
       })
       .compile();
 
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication<NestExpressApplication>({ bodyParser: false });
+    app.useBodyParser('json', { limit: '5mb' });
+    app.useBodyParser('urlencoded', { extended: true, limit: '5mb' });
     const reflector = app.get(Reflector);
     app.useGlobalInterceptors(new TransformInterceptor(reflector));
     app.useGlobalFilters(new AllExceptionsFilter());
@@ -136,6 +139,63 @@ describe('Study Room Endpoints (e2e)', () => {
       expect(res.body.success).toBe(true);
       expect(res.body.data.overallScore).toBe(89);
       expect(res.body.data.wordsEvaluation).toHaveLength(2);
+    });
+
+    it('should accept userAudioBase64 payloads larger than 100kb without userTranscript', async () => {
+      mockShadowingService.evaluate.mockResolvedValue({
+        overallScore: 91,
+        transcribedText: 'This is a sample sentence.',
+        wordsEvaluation: [
+          { word: 'This', status: 'correct', phonemeFeedback: null },
+        ],
+        generalTips: 'Great pronunciation!',
+      });
+
+      const largeAudioBase64 = `data:audio/webm;codecs=opus;base64,${'A'.repeat(200_000)}`;
+      const res = await request(app.getHttpServer())
+        .post('/shadowing/evaluate')
+        .send({
+          targetText: 'This is a sample sentence.',
+          userAudioBase64: largeAudioBase64,
+          videoId: 'vid-123',
+          segmentIndex: 2,
+        });
+
+      expect(res.status).toBe(201);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.overallScore).toBe(91);
+      expect(mockShadowingService.evaluate).toHaveBeenCalledWith(
+        'user-room-123',
+        expect.objectContaining({
+          targetText: 'This is a sample sentence.',
+          userAudioBase64: largeAudioBase64,
+          videoId: 'vid-123',
+          segmentIndex: 2,
+        }),
+      );
+    });
+
+    it('should reject targetText exceeding max length', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/shadowing/evaluate')
+        .send({
+          targetText: 'a'.repeat(2001),
+        });
+
+      expect(res.status).toBe(400);
+      expect(res.body.success).toBe(false);
+    });
+
+    it('should reject negative segmentIndex', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/shadowing/evaluate')
+        .send({
+          targetText: 'This is a sample sentence.',
+          segmentIndex: -1,
+        });
+
+      expect(res.status).toBe(400);
+      expect(res.body.success).toBe(false);
     });
   });
 });

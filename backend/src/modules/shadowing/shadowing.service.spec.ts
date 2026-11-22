@@ -58,5 +58,30 @@ describe('ShadowingService', () => {
       }),
     );
   });
+
+  it('forwards userAudioBase64 without userTranscript to AiService', async () => {
+    mockAiService.evaluateSpeech.mockResolvedValue({
+      overallScore: 92,
+      transcribedText: 'The startup needs to scale its infrastructure.',
+      wordsEvaluation: [
+        { word: 'The', status: 'correct', phonemeFeedback: null },
+      ],
+      generalTips: 'Clear pronunciation!',
+    });
+    mockShadowingAttemptModel.create.mockResolvedValue({ _id: 'att-2' });
+
+    const audioPayload = 'data:audio/webm;codecs=opus;base64,GkXfo59ChoEB';
+    const result = await service.evaluate('507f1f77bcf86cd799439011', {
+      targetText: 'The startup needs to scale its infrastructure.',
+      userAudioBase64: audioPayload,
+    });
+
+    expect(mockAiService.evaluateSpeech).toHaveBeenCalledWith(
+      'The startup needs to scale its infrastructure.',
+      '',
+      audioPayload,
+    );
+    expect(result.overallScore).toBe(92);
+  });
 });
 
