@@ -1097,6 +1097,300 @@ describe('VideoService', () => {
       expect(fetchSpy).not.toHaveBeenCalledWith(expect.stringContaining('tlang='), expect.anything());
     });
 
+    it('should clamp overlapping ASR cue endSeconds and prevent translation bleed across adjacent cues', async () => {
+      mockVideoTranscriptModel.findOne.mockReturnValue({
+        lean: vi.fn().mockResolvedValue(null),
+      });
+
+      const innerTubeResponse = {
+        videoDetails: { title: 'Overlapping ASR Video', lengthSeconds: '120' },
+        captions: {
+          playerCaptionsTracklistRenderer: {
+            captionTracks: [
+              {
+                baseUrl: 'https://www.youtube.com/api/timedtext?v=asrOverlap1&lang=en',
+                languageCode: 'en',
+                isTranslatable: true,
+              },
+            ],
+          },
+        },
+      };
+
+      const enAsrJson3 = {
+        events: [
+          { tStartMs: 25000, dDurationMs: 3500, segs: [{ utf8: 'First phrase' }] },
+          { tStartMs: 27000, dDurationMs: 3500, segs: [{ utf8: 'Second phrase' }] },
+          { tStartMs: 28000, dDurationMs: 4000, segs: [{ utf8: 'Third phrase' }] },
+          { tStartMs: 33000, dDurationMs: 2000, segs: [{ utf8: 'Fourth phrase' }] },
+        ],
+      };
+
+      // Intentionally 3 overlapping translated cues (differing count to exercise overlap alignment)
+      const viAsrJson3 = {
+        events: [
+          { tStartMs: 25000, dDurationMs: 4000, segs: [{ utf8: 'Cụm một' }] },
+          { tStartMs: 27000, dDurationMs: 4000, segs: [{ utf8: 'Cụm hai' }] },
+          { tStartMs: 28000, dDurationMs: 4500, segs: [{ utf8: 'Cụm ba' }] },
+        ],
+      };
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockImplementation((url: string) => {
+          if (url.includes('youtubei/v1/player')) {
+            return Promise.resolve({
+              ok: true,
+              json: () => Promise.resolve(innerTubeResponse),
+            });
+          }
+          if (url.includes('tlang=vi')) {
+            return Promise.resolve({
+              ok: true,
+              text: () => Promise.resolve(JSON.stringify(viAsrJson3)),
+            });
+          }
+          if (url.includes('timedtext')) {
+            return Promise.resolve({
+              ok: true,
+              text: () => Promise.resolve(JSON.stringify(enAsrJson3)),
+            });
+          }
+          return Promise.reject(new Error(`Unexpected URL: ${url}`));
+        }),
+      );
+
+      mockVideoTranscriptModel.findOneAndUpdate.mockImplementation(
+        (_filter: unknown, update: Record<string, unknown>) => ({
+          lean: vi.fn().mockResolvedValue(update),
+        }),
+      );
+
+      const result = await service.getTranscript({
+        videoUrl: 'https://www.youtube.com/watch?v=asrOverlap1',
+      });
+
+      expect(result.segments).toEqual([
+        {
+          index: 0,
+          startSeconds: 25,
+          endSeconds: 27,
+          text: 'First phrase',
+          translation: 'Cụm một',
+        },
+        {
+          index: 1,
+          startSeconds: 27,
+          endSeconds: 28,
+          text: 'Second phrase',
+          translation: 'Cụm hai',
+        },
+        {
+          index: 2,
+          startSeconds: 28,
+          endSeconds: 32,
+          text: 'Third phrase',
+          translation: 'Cụm ba',
+        },
+        {
+          index: 3,
+          startSeconds: 33,
+          endSeconds: 35,
+          text: 'Fourth phrase',
+          translation: null,
+        },
+      ]);
+    });
+
+    it('should normalize overlapping timestamps on cached segments when reading from DB', async () => {
+      const cachedWithOverlap = {
+        videoId: 'cachedAsr12',
+        provider: 'youtube',
+        videoTitle: 'Cached ASR Video',
+        durationSeconds: 60,
+        translationLanguage: 'vi',
+        segments: [
+          {
+            index: 0,
+            startSeconds: 25.0,
+            endSeconds: 28.5,
+            text: 'First phrase',
+            translation: 'Cụm một',
+          },
+          {
+            index: 1,
+            startSeconds: 27.0,
+            endSeconds: 30.5,
+            text: 'Second phrase',
+            translation: 'Cụm hai',
+          },
+          {
+            index: 2,
+            startSeconds: 28.0,
+            endSeconds: 32.0,
+            text: 'Third phrase',
+            translation: 'Cụm ba',
+          },
+        ],
+      };
+
+      mockVideoTranscriptModel.findOne.mockReturnValue({
+        lean: vi.fn().mockResolvedValue(cachedWithOverlap),
+      });
+
+      const result = await service.getTranscript({
+        videoUrl: 'https://www.youtube.com/watch?v=cachedAsr12',
+      });
+
+      expect(result.segments).toEqual([
+        {
+          index: 0,
+          startSeconds: 25,
+          endSeconds: 27,
+          text: 'First phrase',
+          translation: 'Cụm một',
+        },
+        {
+          index: 1,
+          startSeconds: 27,
+          endSeconds: 28,
+          text: 'Second phrase',
+          translation: 'Cụm hai',
+        },
+        {
+          index: 2,
+          startSeconds: 28,
+          endSeconds: 32,
+          text: 'Third phrase',
+          translation: 'Cụm ba',
+        },
+      ]);
+
+      const strippedResult = await service.getTranscript({
+        videoUrl: 'https://www.youtube.com/watch?v=cachedAsr12',
+        translationLanguage: null,
+      });
+
+      expect(strippedResult.segments[0].endSeconds).toBe(27);
+      expect(strippedResult.segments[1].endSeconds).toBe(28);
+      expect(strippedResult.segments[0].translation).toBeNull();
+    });
+
+    it('should sort unsorted cues, clamp equal-startSeconds clusters to next strictly greater start, and avoid rounding inversion', async () => {
+      const cachedEdgeCases = {
+        videoId: 'edgeTiming1',
+        provider: 'youtube',
+        videoTitle: 'Edge Timing Video',
+        durationSeconds: 30,
+        translationLanguage: 'vi',
+        segments: [
+          {
+            index: 0,
+            startSeconds: 11,
+            endSeconds: 15,
+            text: 'Later cue first in array',
+            translation: 'Sau',
+          },
+          {
+            index: 1,
+            startSeconds: 10,
+            endSeconds: 14,
+            text: 'Cluster cue A',
+            translation: 'Cụm A',
+          },
+          {
+            index: 2,
+            startSeconds: 10,
+            endSeconds: 12,
+            text: 'Cluster cue B',
+            translation: 'Cụm B',
+          },
+          {
+            index: 3,
+            startSeconds: 10.123,
+            endSeconds: 10.5,
+            text: 'Rounding boundary A',
+            translation: 'Làm tròn A',
+          },
+          {
+            index: 4,
+            startSeconds: 10.124,
+            endSeconds: 10.9,
+            text: 'Rounding boundary B',
+            translation: 'Làm tròn B',
+          },
+        ],
+      };
+
+      mockVideoTranscriptModel.findOne.mockReturnValue({
+        lean: vi.fn().mockResolvedValue(cachedEdgeCases),
+      });
+
+      const result = await service.getTranscript({
+        videoUrl: 'https://www.youtube.com/watch?v=edgeTiming1',
+      });
+
+      expect(result.segments).toEqual([
+        {
+          index: 0,
+          startSeconds: 10,
+          endSeconds: 10.12,
+          text: 'Cluster cue A',
+          translation: 'Cụm A',
+        },
+        {
+          index: 1,
+          startSeconds: 10,
+          endSeconds: 10.12,
+          text: 'Cluster cue B',
+          translation: 'Cụm B',
+        },
+        {
+          index: 2,
+          startSeconds: 10.123,
+          endSeconds: 10.123,
+          text: 'Rounding boundary A',
+          translation: 'Làm tròn A',
+        },
+        {
+          index: 3,
+          startSeconds: 10.124,
+          endSeconds: 10.9,
+          text: 'Rounding boundary B',
+          translation: 'Làm tròn B',
+        },
+        {
+          index: 4,
+          startSeconds: 11,
+          endSeconds: 15,
+          text: 'Later cue first in array',
+          translation: 'Sau',
+        },
+      ]);
+
+      // Also test isolated equal-startSeconds cluster (10..14, 10..12, 11..15)
+      mockVideoTranscriptModel.findOne.mockReturnValue({
+        lean: vi.fn().mockResolvedValue({
+          ...cachedEdgeCases,
+          segments: [
+            { index: 0, startSeconds: 10, endSeconds: 14, text: 'A', translation: 'A-vi' },
+            { index: 1, startSeconds: 10, endSeconds: 12, text: 'B', translation: 'B-vi' },
+            { index: 2, startSeconds: 11, endSeconds: 15, text: 'C', translation: 'C-vi' },
+          ],
+        }),
+      });
+
+      const clusterResult = await service.getTranscript({
+        videoUrl: 'https://www.youtube.com/watch?v=edgeTiming1',
+      });
+
+      expect(clusterResult.segments).toEqual([
+        { index: 0, startSeconds: 10, endSeconds: 11, text: 'A', translation: 'A-vi' },
+        { index: 1, startSeconds: 10, endSeconds: 11, text: 'B', translation: 'B-vi' },
+        { index: 2, startSeconds: 11, endSeconds: 15, text: 'C', translation: 'C-vi' },
+      ]);
+    });
+
     it('should throw NotFoundException if video has no captions', async () => {
       mockVideoTranscriptModel.findOne.mockReturnValue({
         lean: vi.fn().mockResolvedValue(null),

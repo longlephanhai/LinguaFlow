@@ -126,6 +126,36 @@ export class VideoService {
     );
   }
 
+  private normalizeSequentialTimings(segments: TranscriptSegment[]): TranscriptSegment[] {
+    const sorted = [...segments].sort((a, b) => {
+      if (a.startSeconds !== b.startSeconds) return a.startSeconds - b.startSeconds;
+      return a.index - b.index;
+    });
+
+    return sorted.map((seg, i) => {
+      let nextStart: number | null = null;
+      for (let j = i + 1; j < sorted.length; j++) {
+        if (sorted[j].startSeconds > seg.startSeconds) {
+          nextStart = sorted[j].startSeconds;
+          break;
+        }
+      }
+
+      let endSeconds = seg.endSeconds;
+      if (nextStart !== null && endSeconds > nextStart) {
+        endSeconds = Math.max(seg.startSeconds, Number(nextStart.toFixed(2)));
+      }
+
+      return this.buildSegment(
+        i,
+        seg.startSeconds,
+        endSeconds,
+        seg.text,
+        seg.translation ?? null,
+      );
+    });
+  }
+
   private validateCaptionTrackUrl(rawUrl: string): URL | null {
     if (!rawUrl || typeof rawUrl !== 'string') {
       return null;
@@ -204,7 +234,7 @@ export class VideoService {
         videoTitle: cached.videoTitle,
         durationSeconds: cached.durationSeconds,
         translationLanguage: null,
-        segments: this.formatSegments(cached.segments, true),
+        segments: this.normalizeSequentialTimings(this.formatSegments(cached.segments, true)),
       };
     }
 
@@ -217,11 +247,14 @@ export class VideoService {
         videoTitle: cached.videoTitle,
         durationSeconds: cached.durationSeconds,
         translationLanguage: cachedLang,
-        segments: this.formatSegments(cached.segments),
+        segments: this.normalizeSequentialTimings(this.formatSegments(cached.segments)),
       };
     }
 
     // Legacy cache backfill or different target translation language
+    const normalizedCachedSegments = this.normalizeSequentialTimings(
+      this.formatSegments(cached.segments),
+    );
     const translationResult = await this.fetchTranslationsForBackfill(
       videoId,
       language,
@@ -230,7 +263,7 @@ export class VideoService {
 
     if (translationResult && translationResult.cues.length > 0) {
       const mergedSegments = this.mergeTranslatedCues(
-        cached.segments,
+        normalizedCachedSegments,
         translationResult.cues,
         translationResult.isDirectTlang,
       );
@@ -255,7 +288,9 @@ export class VideoService {
           updated?.translationLanguage !== undefined
             ? updated.translationLanguage
             : translationLanguage,
-        segments: this.formatSegments(updated?.segments || mergedSegments),
+        segments: this.normalizeSequentialTimings(
+          this.formatSegments(updated?.segments || mergedSegments),
+        ),
       };
     }
 
@@ -266,7 +301,7 @@ export class VideoService {
       videoTitle: cached.videoTitle,
       durationSeconds: cached.durationSeconds,
       translationLanguage: null,
-      segments: this.formatSegments(cached.segments, true),
+      segments: this.normalizeSequentialTimings(this.formatSegments(cached.segments, true)),
     };
   }
 
@@ -655,7 +690,7 @@ export class VideoService {
       segments = this.parseXmlSubtitles(rawText);
     }
 
-    return segments;
+    return this.normalizeSequentialTimings(segments);
   }
 
   private parseXmlSubtitles(xml: string): TranscriptSegment[] {
