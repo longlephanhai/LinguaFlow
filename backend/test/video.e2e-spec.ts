@@ -89,5 +89,32 @@ describe('VideoController (e2e)', () => {
       expect(res.body.data.videoId).toBe('dQw4w9WgXcQ');
       expect(res.body.data.segments).toHaveLength(1);
     });
+
+    it('should return 401 UNAUTHORIZED when JwtAuthGuard is active and no token is provided', async () => {
+      const unauthModule: TestingModule = await Test.createTestingModule({
+        imports: [AppModule],
+      })
+        .overrideProvider(VideoService)
+        .useValue(mockVideoService)
+        .compile();
+
+      const unauthApp = unauthModule.createNestApplication();
+      const reflector = unauthApp.get(Reflector);
+      unauthApp.useGlobalInterceptors(new TransformInterceptor(reflector));
+      unauthApp.useGlobalFilters(new AllExceptionsFilter());
+      await unauthApp.init();
+
+      try {
+        const res = await request(unauthApp.getHttpServer())
+          .post('/video/transcript')
+          .send({ videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' });
+
+        expect(res.status).toBe(401);
+        expect(res.body.success).toBe(false);
+        expect(res.body.error.code).toBe('UNAUTHORIZED');
+      } finally {
+        await unauthApp.close();
+      }
+    });
   });
 });

@@ -219,7 +219,11 @@ export function ReaderPage() {
         sentence: lookupSentence,
         partOfSpeech: lookupData.partOfSpeech || undefined,
         sourceTitle: activeArticle?.title || 'Article Reader',
-        sourceUrl: activeArticle?.sourceUrl || '',
+        sourceUrl:
+          activeArticle?.sourceUrl?.trim() ||
+          (activeArticle?.articleId
+            ? `https://linguaflow.local/reader/${activeArticle.articleId}`
+            : 'https://linguaflow.local/reader'),
       });
       setSavedWordsMap((prev) => ({
         ...prev,

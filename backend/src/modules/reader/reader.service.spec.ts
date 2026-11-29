@@ -240,6 +240,61 @@ describe('ReaderService', () => {
       expect(mockDoc.discoveredVocabulary[0].isSaved).toBe(true);
       expect(mockVocabularyService.saveOccurrence).toHaveBeenCalled();
     });
+
+    it('uses fallback sourceUrl when doc.sourceUrl is null', async () => {
+      const docId = new Types.ObjectId(articleId);
+      const mockDoc = {
+        _id: docId,
+        title: 'Pasted Essay',
+        sourceUrl: null,
+        discoveredVocabulary: [
+          {
+            lemma: 'resilient',
+            partOfSpeech: 'adjective',
+            contextSentence: 'Communities are resilient.',
+            definition: 'kiên cường',
+            isSaved: false,
+          },
+        ],
+        save: vi.fn().mockResolvedValue(true),
+      };
+
+      mockDocumentModel.findOne.mockResolvedValue(mockDoc);
+      mockVocabularyService.saveOccurrence.mockResolvedValue({
+        occurrenceId: new Types.ObjectId().toString(),
+        vocabularyItemId: new Types.ObjectId().toString(),
+        meaningId: new Types.ObjectId().toString(),
+      });
+
+      const result = await service.batchSaveVocabulary(
+        {
+          articleId,
+          items: [
+            {
+              lemma: 'resilient',
+              meaning: 'kiên cường',
+              contextSentence: 'Communities are resilient.',
+              partOfSpeech: 'adjective',
+            },
+          ],
+        },
+        userId,
+      );
+
+      expect(result.savedCount).toBe(1);
+      expect(mockVocabularyService.saveOccurrence).toHaveBeenCalledWith(
+        {
+          lemma: 'resilient',
+          meaning: 'kiên cường',
+          sentence: 'Communities are resilient.',
+          partOfSpeech: 'adjective',
+          sourceTitle: 'Pasted Essay',
+          sourceUrl: `https://linguaflow.local/reader/${docId}`,
+        },
+        userId,
+      );
+      expect(mockDoc.discoveredVocabulary[0].isSaved).toBe(true);
+    });
   });
 });
 

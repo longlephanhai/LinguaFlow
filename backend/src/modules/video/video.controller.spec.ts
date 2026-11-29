@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { GUARDS_METADATA } from '@nestjs/common/constants.js';
 import { VideoController } from './video.controller.js';
 import { VideoService } from './video.service.js';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 
 describe('VideoController', () => {
   let controller: VideoController;
@@ -12,6 +14,11 @@ describe('VideoController', () => {
     };
 
     controller = new VideoController(mockVideoService as VideoService);
+  });
+
+  it('should protect VideoController with JwtAuthGuard', () => {
+    const guards = Reflect.getMetadata(GUARDS_METADATA, VideoController);
+    expect(guards).toContain(JwtAuthGuard);
   });
 
   describe('POST /video/transcript', () => {

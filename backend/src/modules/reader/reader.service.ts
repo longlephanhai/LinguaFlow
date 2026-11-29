@@ -198,7 +198,7 @@ export class ReaderService {
           sentence: item.contextSentence,
           partOfSpeech: item.partOfSpeech,
           sourceTitle: doc.title,
-          sourceUrl: doc.sourceUrl || '',
+          sourceUrl: doc.sourceUrl?.trim() || `https://linguaflow.local/reader/${doc._id}`,
         },
         userId,
       );

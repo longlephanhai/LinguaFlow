@@ -40,6 +40,7 @@ export const SpatialCanvas: React.FC<SpatialCanvasProps> = ({
   showControls = true,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const canvasMountRef = useRef<HTMLDivElement>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(autoPlay);
   const [speed, setSpeed] = useState<number>(1.0); // 0.5x or 1.0x
   const [progress, setProgress] = useState<number>(0); // 0 to 1
@@ -75,7 +76,8 @@ export const SpatialCanvas: React.FC<SpatialCanvasProps> = ({
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    const canvasMount = canvasMountRef.current;
+    if (!container || !canvasMount) return;
 
     // Check if WebGL context can be initialized (fallback for headless test environments)
     try {
@@ -108,8 +110,7 @@ export const SpatialCanvas: React.FC<SpatialCanvasProps> = ({
     renderer.setSize(width, canvasHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
-    container.innerHTML = '';
-    container.appendChild(renderer.domElement);
+    canvasMount.appendChild(renderer.domElement);
     rendererRef.current = renderer;
 
     // 4. OrbitControls
@@ -214,8 +215,8 @@ export const SpatialCanvas: React.FC<SpatialCanvasProps> = ({
       });
 
       renderer.dispose();
-      if (renderer.domElement && container.contains(renderer.domElement)) {
-        container.removeChild(renderer.domElement);
+      if (renderer.domElement && renderer.domElement.parentNode) {
+        renderer.domElement.parentNode.removeChild(renderer.domElement);
       }
     };
   }, [scenario, height]);
@@ -261,6 +262,16 @@ export const SpatialCanvas: React.FC<SpatialCanvasProps> = ({
           border: '1px solid #2c2e33',
         }}
       >
+        {/* Dedicated mount node for Three.js WebGL canvas */}
+        <Box
+          ref={canvasMountRef}
+          data-testid="spatial-canvas-mount"
+          style={{
+            position: 'absolute',
+            inset: 0,
+          }}
+        />
+
         {/* Fallback indicator for headless/unit test environments */}
         <Box p="md" style={{ color: '#909296', display: 'none' }} className="spatial-canvas-fallback">
           3D Canvas Viewport ({scenario.targetLemma})
@@ -296,7 +307,13 @@ export const SpatialCanvas: React.FC<SpatialCanvasProps> = ({
           }}
         >
           <Tooltip label="Reset Camera Angle" withArrow>
-            <ActionIcon variant="light" color="gray" size="md" onClick={resetCamera}>
+            <ActionIcon
+              variant="light"
+              color="gray"
+              size="md"
+              onClick={resetCamera}
+              aria-label="Reset Camera Angle"
+            >
               <IconZoomReset size={16} />
             </ActionIcon>
           </Tooltip>

@@ -190,5 +190,59 @@ describe('ReaderPage', () => {
       });
     });
   });
+
+  it('sends a valid non-empty fallback sourceUrl when saving a word from a pasted article with sourceUrl null', async () => {
+    const pastedArticle = {
+      ...mockParsedArticle,
+      articleId: 'art-pasted-1',
+      sourceUrl: null,
+    };
+    vi.mocked(readerApi.parseArticle).mockResolvedValue(pastedArticle);
+    vi.mocked(vocabularyApi.lookupInContext).mockResolvedValue({
+      lemma: 'ubiquitous',
+      meaning: 'có mặt ở khắp mọi nơi',
+      example: 'Smartphones are ubiquitous today.',
+      partOfSpeech: 'adjective',
+      cached: false,
+    });
+    vi.mocked(vocabularyApi.saveOccurrence).mockResolvedValue({
+      occurrenceId: 'occ-2',
+      vocabularyItemId: 'voc-1',
+      meaningId: 'mean-1',
+    });
+
+    renderComponent();
+
+    const textarea = screen.getByPlaceholderText(/Dán nội dung bài báo/i);
+    fireEvent.change(textarea, {
+      target: { value: 'Remote work has become ubiquitous across tech companies.' },
+    });
+
+    const parseBtn = screen.getByRole('button', { name: /Bắt đầu đọc & Khám phá từ vựng/i });
+    fireEvent.click(parseBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('Modern Remote Work')).toBeInTheDocument();
+    });
+
+    const wordTokens = screen.getAllByText('ubiquitous');
+    fireEvent.click(wordTokens[0]);
+
+    await waitFor(() => {
+      expect(screen.getByText('Giải nghĩa theo ngữ cảnh')).toBeInTheDocument();
+    });
+
+    const saveBtn = screen.getByRole('button', { name: /Lưu vào sổ từ vựng/i });
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => {
+      expect(vocabularyApi.saveOccurrence).toHaveBeenCalledWith(
+        expect.objectContaining({
+          lemma: 'ubiquitous',
+          sourceUrl: 'https://linguaflow.local/reader/art-pasted-1',
+        }),
+      );
+    });
+  });
 });
 
