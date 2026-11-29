@@ -263,6 +263,22 @@ describe('Subtitle Settings Module', () => {
       expect(removeListener).toHaveBeenCalledTimes(1);
       expect(removeListener).toHaveBeenCalledWith(registeredListener);
     });
+
+    it('returns a safe no-op unsubscribe when chrome.storage.onChanged.addListener throws on invalidated context', () => {
+      (globalThis as any).chrome = {
+        storage: {
+          onChanged: {
+            addListener: vi.fn(() => {
+              throw new Error('Extension context invalidated.');
+            }),
+            removeListener: vi.fn(),
+          },
+        },
+      };
+
+      const unsub = subscribeSubtitleSettings(() => {});
+      expect(() => unsub()).not.toThrow();
+    });
   });
 
   describe('applySubtitleSettingsToContainer', () => {
@@ -303,6 +319,87 @@ describe('Subtitle Settings Module', () => {
         '--lf-sub-max-width': '75%',
       });
       expect(attrs['data-display-mode']).toBe('primary_only');
+    });
+  });
+
+  describe('serialized write queue', () => {
+    it('serializes concurrent saveSubtitleSettings calls so rapid patches never overwrite each other', async () => {
+      const store: Record<string, unknown> = {};
+      (globalThis as any).chrome = {
+        runtime: { lastError: undefined },
+        storage: {
+          local: {
+            get: vi.fn((keys: string[], cb: (res: Record<string, unknown>) => void) => {
+              const snapshot: Record<string, unknown> = {};
+              for (const k of keys) {
+                if (store[k] !== undefined) {
+                  snapshot[k] = structuredClone(store[k]);
+                }
+              }
+              setTimeout(() => cb(snapshot), 10);
+            }),
+            set: vi.fn((items: Record<string, unknown>, cb?: () => void) => {
+              const snapshot = structuredClone(items);
+              setTimeout(() => {
+                Object.assign(store, snapshot);
+                cb?.();
+              }, 10);
+            }),
+          },
+        },
+      };
+
+      const p1 = saveSubtitleSettings({ primaryFontSize: 28 });
+      const p2 = saveSubtitleSettings({ bgOpacity: 40 });
+      const p3 = saveSubtitleSettings({ primaryColor: '#38bdf8', displayMode: 'primary_only' });
+
+      const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+
+      expect(r1.primaryFontSize).toBe(28);
+      expect(r2).toEqual({
+        ...DEFAULT_SUBTITLE_SETTINGS,
+        primaryFontSize: 28,
+        bgOpacity: 40,
+      });
+      expect(r3).toEqual({
+        ...DEFAULT_SUBTITLE_SETTINGS,
+        primaryFontSize: 28,
+        bgOpacity: 40,
+        primaryColor: '#38bdf8',
+        displayMode: 'primary_only',
+      });
+      expect(store[SUBTITLE_SETTINGS_STORAGE_KEY]).toEqual(r3);
+    });
+
+    it('serializes resetSubtitleSettings behind pending saveSubtitleSettings writes', async () => {
+      const store: Record<string, unknown> = {};
+      (globalThis as any).chrome = {
+        runtime: { lastError: undefined },
+        storage: {
+          local: {
+            get: vi.fn((keys: string[], cb: (res: Record<string, unknown>) => void) => {
+              const snapshot: Record<string, unknown> = {};
+              for (const k of keys) {
+                if (store[k] !== undefined) snapshot[k] = structuredClone(store[k]);
+              }
+              setTimeout(() => cb(snapshot), 10);
+            }),
+            set: vi.fn((items: Record<string, unknown>, cb?: () => void) => {
+              const snapshot = structuredClone(items);
+              setTimeout(() => {
+                Object.assign(store, snapshot);
+                cb?.();
+              }, 10);
+            }),
+          },
+        },
+      };
+
+      const savePromise = saveSubtitleSettings({ primaryFontSize: 34, displayMode: 'off' });
+      const resetPromise = resetSubtitleSettings();
+
+      await Promise.all([savePromise, resetPromise]);
+      expect(store[SUBTITLE_SETTINGS_STORAGE_KEY]).toEqual(DEFAULT_SUBTITLE_SETTINGS);
     });
   });
 });

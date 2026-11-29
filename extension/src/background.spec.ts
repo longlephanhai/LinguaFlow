@@ -263,4 +263,92 @@ describe('Extension Background Service Worker', () => {
       code: 'NETWORK_ERROR',
     });
   });
+
+  it('should pass a 20s AbortSignal timeout to FETCH_VIDEO_TRANSCRIPT and return NETWORK_ERROR on timeout/abort', async () => {
+    const fakeSignal = { aborted: false } as AbortSignal;
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(fakeSignal);
+
+    const timeoutErr = new DOMException('The operation timed out.', 'TimeoutError');
+    mockFetch.mockRejectedValueOnce(timeoutErr);
+
+    const res1 = await sendMessage('FETCH_VIDEO_TRANSCRIPT', {
+      videoUrl: 'https://www.youtube.com/watch?v=longVideo123',
+      language: 'en',
+      translationLanguage: 'vi',
+    });
+
+    expect(timeoutSpy).toHaveBeenCalledWith(20000);
+    expect(mockFetch).toHaveBeenCalledWith(
+      'http://localhost:3000/video/transcript',
+      expect.objectContaining({
+        method: 'POST',
+        signal: fakeSignal,
+      }),
+    );
+    expect(res1).toEqual({
+      success: false,
+      error: 'Transcript request timed out',
+      code: 'NETWORK_ERROR',
+    });
+
+    const abortErr = new DOMException('The operation was aborted.', 'AbortError');
+    mockFetch.mockRejectedValueOnce(abortErr);
+
+    const res2 = await sendMessage('FETCH_VIDEO_TRANSCRIPT', {
+      videoUrl: 'https://www.youtube.com/watch?v=longVideo456',
+      language: 'en',
+      translationLanguage: 'vi',
+    });
+
+    expect(res2).toEqual({
+      success: false,
+      error: 'Transcript request timed out',
+      code: 'NETWORK_ERROR',
+    });
+  });
+
+  it('should forward timeout signal to /auth/refresh and map aborted res.json() body reads to NETWORK_ERROR', async () => {
+    const fakeSignal: { aborted: boolean; reason?: unknown } = { aborted: false };
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(fakeSignal as AbortSignal);
+
+    // 1. Verify signal is forwarded to /auth/refresh on 401
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+        json: async () => ({ success: false, error: { code: 'UNAUTHORIZED' } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, data: { accessToken: 'new-token' } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => {
+          fakeSignal.aborted = true;
+          fakeSignal.reason = new DOMException('Timed out while reading body', 'TimeoutError');
+          throw new Error('Body stream aborted');
+        },
+      });
+
+    const res = await sendMessage('FETCH_VIDEO_TRANSCRIPT', {
+      videoUrl: 'https://www.youtube.com/watch?v=streamAbort',
+      language: 'en',
+      translationLanguage: 'vi',
+    });
+
+    expect(mockFetch.mock.calls[1][0]).toBe('http://localhost:3000/auth/refresh');
+    expect(mockFetch.mock.calls[1][1]).toEqual(
+      expect.objectContaining({
+        signal: fakeSignal,
+      }),
+    );
+    expect(res).toEqual({
+      success: false,
+      error: 'Transcript request timed out',
+      code: 'NETWORK_ERROR',
+    });
+  });
 });

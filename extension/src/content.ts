@@ -8,6 +8,12 @@ import {
   loadSubtitleSettings,
   subscribeSubtitleSettings,
 } from './youtube/subtitle-settings.js';
+import {
+  EXTENSION_CONTEXT_INVALIDATED_ERROR,
+  EXTENSION_CONTEXT_INVALIDATED_MESSAGE,
+  isExtensionContextValid,
+  safeSendRuntimeMessage,
+} from './youtube/runtime-bridge.js';
 
 export interface MediaMetadataPayload {
   provider: 'youtube' | 'netflix' | 'web';
@@ -214,7 +220,7 @@ export function showExplanationPopup(
   document.body.appendChild(popupCard);
 
   // Request lookup from background worker
-  chrome.runtime.sendMessage(
+  safeSendRuntimeMessage(
     {
       action: 'LOOKUP_WORD',
       payload: {
@@ -224,7 +230,6 @@ export function showExplanationPopup(
       },
     },
     (res) => {
-      void chrome.runtime.lastError;
       if (!popupCard) return;
 
       popupCard.replaceChildren();
@@ -233,7 +238,9 @@ export function showExplanationPopup(
         const errorMsg =
           res?.error === 'UNAUTHORIZED'
             ? 'Please open the extension icon to log in first.'
-            : res?.error || 'AI Lookup failed. Please try again.';
+            : res?.error === EXTENSION_CONTEXT_INVALIDATED_ERROR
+              ? EXTENSION_CONTEXT_INVALIDATED_MESSAGE
+              : res?.error || 'AI Lookup failed. Please try again.';
 
         const header = document.createElement('div');
         header.className = 'lf-header';
@@ -312,7 +319,7 @@ export function showExplanationPopup(
         saveBtn.appendChild(spin);
         saveBtn.appendChild(document.createTextNode(' Saving...'));
 
-        chrome.runtime.sendMessage(
+        safeSendRuntimeMessage(
           {
             action: 'SAVE_OCCURRENCE',
             payload: {
@@ -328,7 +335,6 @@ export function showExplanationPopup(
             },
           },
           (saveRes) => {
-            void chrome.runtime.lastError;
             if (saveRes && saveRes.success) {
               saveBtn.replaceChildren();
               saveBtn.textContent = 'Saved ✓';
@@ -339,7 +345,10 @@ export function showExplanationPopup(
             } else {
               saveBtn.disabled = false;
               saveBtn.replaceChildren();
-              saveBtn.textContent = 'Save Failed. Retry?';
+              saveBtn.textContent =
+                saveRes?.error === EXTENSION_CONTEXT_INVALIDATED_ERROR
+                  ? 'Refresh page (F5) to save'
+                  : 'Save Failed. Retry?';
               saveBtn.style.backgroundColor = '#ef4444';
             }
           },
@@ -367,12 +376,15 @@ let ytSubtitlesMasked = false;
 let ytStudyPanel: YouTubeStudyPanel | null = null;
 let ytSubtitleSettings: SubtitleSettings = { ...DEFAULT_SUBTITLE_SETTINGS };
 let ytSubtitleSettingsUnsubscribe: (() => void) | null = null;
+let subtitleSettingsInitToken = 0;
+let subtitleSettingsUpdateSeq = 0;
 let lastRenderedSubtitle: { text: string; translation: string | null } | null = null;
 let ytRafId: number | null = null;
 let boundVideoEl: HTMLVideoElement | null = null;
 let boundCCButtonEl: HTMLButtonElement | null = null;
 
 function applySubtitleSettingsUpdate(nextSettings: SubtitleSettings) {
+  subtitleSettingsUpdateSeq += 1;
   ytSubtitleSettings = nextSettings;
   if (typeof document === 'undefined') return;
   const container = document.getElementById('linguaflow-yt-subtitles');
@@ -391,6 +403,9 @@ function applySubtitleSettingsUpdate(nextSettings: SubtitleSettings) {
 }
 
 export async function initSubtitleSettings(): Promise<SubtitleSettings> {
+  const initToken = ++subtitleSettingsInitToken;
+  const seqBeforeLoad = subtitleSettingsUpdateSeq;
+
   if (ytSubtitleSettingsUnsubscribe) {
     ytSubtitleSettingsUnsubscribe();
     ytSubtitleSettingsUnsubscribe = null;
@@ -401,6 +416,9 @@ export async function initSubtitleSettings(): Promise<SubtitleSettings> {
   });
 
   const loaded = await loadSubtitleSettings();
+  if (initToken !== subtitleSettingsInitToken || subtitleSettingsUpdateSeq !== seqBeforeLoad) {
+    return ytSubtitleSettings;
+  }
   applySubtitleSettingsUpdate(loaded);
   return loaded;
 }
@@ -417,6 +435,9 @@ function getOrCreateStudyPanel(): YouTubeStudyPanel {
       getVideoElement: getYouTubeVideoElement,
       onMaskSubtitlesChange: (masked) => {
         setSubtitlesMasked(masked);
+      },
+      onSubtitleSettingsChange: (settings) => {
+        applySubtitleSettingsUpdate(settings);
       },
     });
   }
@@ -892,11 +913,21 @@ function tryExtractBrowserCaptionTracks(expectedVideoId: string) {
   }
 }
 
+let transcriptWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearTranscriptWatchdog() {
+  if (transcriptWatchdogTimer !== null) {
+    clearTimeout(transcriptWatchdogTimer);
+    transcriptWatchdogTimer = null;
+  }
+}
+
 export function fetchTranscriptForCurrentVideo() {
   const videoId = getYouTubeVideoId();
   if (!videoId || videoId === ytCurrentVideoId) return;
 
   stopSubtitleSyncLoop();
+  clearTranscriptWatchdog();
 
   ytCurrentVideoId = videoId;
   ytSegments = [];
@@ -909,8 +940,29 @@ export function fetchTranscriptForCurrentVideo() {
   const panel = getOrCreateStudyPanel();
   panel.resetForNavigation(videoId, fallbackTitle);
 
+  let settled = false;
+  const timerId = setTimeout(() => {
+    if (settled || ytCurrentVideoId !== videoId || transcriptWatchdogTimer !== timerId) {
+      return;
+    }
+    settled = true;
+    transcriptWatchdogTimer = null;
+    if (ytTranscriptSource !== 'none') {
+      return;
+    }
+
+    panel.setTranscriptLoading(false);
+    if (ytSegments.length === 0) {
+      panel.setTranscriptError(
+        'Transcript request timed out. Falling back to YouTube captions if available.',
+      );
+    }
+    tryExtractBrowserCaptionTracks(videoId);
+  }, 22000);
+  transcriptWatchdogTimer = timerId;
+
   // Authoritative primary transcript source: POST /video/transcript via background.ts
-  chrome.runtime.sendMessage(
+  safeSendRuntimeMessage(
     {
       action: 'FETCH_VIDEO_TRANSCRIPT',
       payload: {
@@ -920,8 +972,9 @@ export function fetchTranscriptForCurrentVideo() {
       },
     },
     (res) => {
-      void chrome.runtime.lastError;
-      if (ytCurrentVideoId !== videoId) return;
+      if (settled || ytCurrentVideoId !== videoId) return;
+      settled = true;
+      clearTranscriptWatchdog();
 
       if (res && res.success && Array.isArray(res.data?.segments) && res.data.segments.length > 0) {
         ytTranscriptSource = 'backend';
@@ -943,7 +996,9 @@ export function fetchTranscriptForCurrentVideo() {
           panel.setAuthRequired(true);
         } else if (ytSegments.length === 0) {
           panel.setTranscriptError(
-            res?.error || 'Could not load transcript from LinguaFlow backend.',
+            res?.error === EXTENSION_CONTEXT_INVALIDATED_ERROR
+              ? EXTENSION_CONTEXT_INVALIDATED_MESSAGE
+              : res?.error || 'Could not load transcript from LinguaFlow backend.',
           );
         }
         // Fallback to browser caption tracks if backend transcript unavailable
@@ -1003,6 +1058,7 @@ export function detachYouTubeVideoListeners() {
 
 export function resetYouTubeStudyState() {
   stopSubtitleSyncLoop();
+  clearTranscriptWatchdog();
   detachYouTubeVideoListeners();
 
   ytCurrentVideoId = null;
@@ -1157,9 +1213,20 @@ if (typeof document !== 'undefined') {
   });
 }
 
+let routeCheckTimer: ReturnType<typeof setInterval> | null = null;
+
 // Periodic check for YouTube SPA navigation & CC state
 export function handleYouTubeRouteCheck() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+  if (!isExtensionContextValid()) {
+    if (routeCheckTimer !== null) {
+      clearInterval(routeCheckTimer);
+      routeCheckTimer = null;
+    }
+    stopSubtitleSyncLoop();
+    return;
+  }
 
   if (isYouTubeWatchPage()) {
     const videoId = getYouTubeVideoId();
@@ -1193,7 +1260,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     handleYouTubeRouteCheck();
   }
 
-  setInterval(handleYouTubeRouteCheck, 1000);
+  routeCheckTimer = setInterval(handleYouTubeRouteCheck, 1000);
 }
 
 if (typeof document !== 'undefined') {

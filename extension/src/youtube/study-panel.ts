@@ -17,6 +17,21 @@ import {
   startMicRecording,
   stopPlayback,
 } from './audio-recorder.js';
+import {
+  DEFAULT_SUBTITLE_SETTINGS,
+  loadSubtitleSettings,
+  resetSubtitleSettings,
+  sanitizeSubtitleSettings,
+  saveSubtitleSettings,
+  subscribeSubtitleSettings,
+  type SubtitleDisplayMode,
+  type SubtitleSettings,
+} from './subtitle-settings.js';
+import {
+  EXTENSION_CONTEXT_INVALIDATED_ERROR,
+  EXTENSION_CONTEXT_INVALIDATED_MESSAGE,
+  safeSendRuntimeMessage,
+} from './runtime-bridge.js';
 
 export type StudyTab = 'script' | 'dictation' | 'shadowing';
 export type DictationMode = 'keywords' | 'full';
@@ -24,6 +39,7 @@ export type DictationMode = 'keywords' | 'full';
 export interface StudyPanelConfig {
   getVideoElement: () => HTMLVideoElement | null;
   onMaskSubtitlesChange: (masked: boolean) => void;
+  onSubtitleSettingsChange?: (settings: SubtitleSettings) => void;
 }
 
 export interface StudyVideoPayload {
@@ -58,6 +74,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
 export class YouTubeStudyPanel {
   private readonly getVideoElement: () => HTMLVideoElement | null;
   private readonly onMaskSubtitlesChange: (masked: boolean) => void;
+  private readonly onSubtitleSettingsChange?: (settings: SubtitleSettings) => void;
 
   private panelEl: HTMLElement | null = null;
   private pillEl: HTMLElement | null = null;
@@ -65,6 +82,7 @@ export class YouTubeStudyPanel {
   private titleEl: HTMLElement | null = null;
   private authBannerEl: HTMLElement | null = null;
   private scriptListEl: HTMLElement | null = null;
+  private settingsBtnEl: HTMLButtonElement | null = null;
   private tabButtons: Record<StudyTab, HTMLButtonElement | null> = {
     script: null,
     dictation: null,
@@ -81,9 +99,35 @@ export class YouTubeStudyPanel {
 
   // UI & Navigation state
   private isCollapsed = false;
+  private isSettingsOpen = false;
+  private isDestroyed = false;
   private activeTab: StudyTab = 'script';
   private currentCueIndex = 0;
   private playbackSpeed = 1.0;
+
+  // Subtitle Settings state
+  private subtitleSettings: SubtitleSettings = { ...DEFAULT_SUBTITLE_SETTINGS };
+  private subtitleSettingsSeq = 0;
+  private pendingSettingsWrites = 0;
+  private subtitleSettingsSyncInitialized = false;
+  private subtitleSettingsUnsubscribe: (() => void) | null = null;
+  private settingsControls: {
+    displayMode: HTMLSelectElement;
+    primaryFontSize: HTMLInputElement;
+    primaryFontSizeValue: HTMLElement;
+    secondaryFontSize: HTMLInputElement;
+    secondaryFontSizeValue: HTMLElement;
+    primaryColor: HTMLInputElement;
+    primaryColorValue: HTMLElement;
+    secondaryColor: HTMLInputElement;
+    secondaryColorValue: HTMLElement;
+    bgOpacity: HTMLInputElement;
+    bgOpacityValue: HTMLElement;
+    bottomOffset: HTMLInputElement;
+    bottomOffsetValue: HTMLElement;
+    maxWidth: HTMLInputElement;
+    maxWidthValue: HTMLElement;
+  } | null = null;
 
   // Script tab state
   private scriptSearch = '';
@@ -129,11 +173,14 @@ export class YouTubeStudyPanel {
   constructor(config: StudyPanelConfig) {
     this.getVideoElement = config.getVideoElement;
     this.onMaskSubtitlesChange = config.onMaskSubtitlesChange;
+    this.onSubtitleSettingsChange = config.onSubtitleSettingsChange;
+    this.ensureSubtitleSettingsSync();
   }
 
   public mountOrUpdateDock(): void {
     if (typeof document === 'undefined') return;
 
+    this.ensureSubtitleSettingsSync();
     this.ensurePillElement();
     this.ensurePanelElement();
     this.attachPanelToBestDock();
@@ -251,6 +298,14 @@ export class YouTubeStudyPanel {
   }
 
   public destroy(): void {
+    this.isDestroyed = true;
+    if (this.subtitleSettingsUnsubscribe) {
+      this.subtitleSettingsUnsubscribe();
+      this.subtitleSettingsUnsubscribe = null;
+    }
+    this.subtitleSettingsSyncInitialized = false;
+    this.settingsControls = null;
+    this.settingsBtnEl = null;
     this.cleanupTimersAndMedia();
     this.onMaskSubtitlesChange(false);
     this.panelEl?.remove();
@@ -354,6 +409,23 @@ export class YouTubeStudyPanel {
     titleWrap.appendChild(videoTitle);
     this.titleEl = videoTitle;
 
+    const headerActions = el('div', 'lf-sp-header-actions');
+
+    const settingsBtn = el('button', 'lf-sp-icon-btn lf-sp-settings-btn', '⚙');
+    settingsBtn.type = 'button';
+    settingsBtn.title = 'Subtitle Settings';
+    if (typeof settingsBtn.setAttribute === 'function') {
+      settingsBtn.setAttribute('aria-label', 'Subtitle Settings');
+      settingsBtn.setAttribute('aria-pressed', this.isSettingsOpen ? 'true' : 'false');
+    }
+    isolateKeyboardEvents(settingsBtn);
+    settingsBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.toggleSettingsView();
+    });
+    this.settingsBtnEl = settingsBtn;
+
     const collapseBtn = el('button', 'lf-sp-icon-btn', 'Collapse');
     collapseBtn.type = 'button';
     collapseBtn.title = 'Collapse LinguaFlow Study Panel';
@@ -364,8 +436,11 @@ export class YouTubeStudyPanel {
       this.updateVisibilityAndMask();
     });
 
+    headerActions.appendChild(settingsBtn);
+    headerActions.appendChild(collapseBtn);
+
     header.appendChild(titleWrap);
-    header.appendChild(collapseBtn);
+    header.appendChild(headerActions);
     panel.appendChild(header);
 
     // Auth Banner
@@ -439,7 +514,14 @@ export class YouTubeStudyPanel {
   }
 
   private switchTab(tab: StudyTab): void {
-    if (this.activeTab === tab) return;
+    if (this.activeTab === tab && !this.isSettingsOpen) return;
+
+    this.isSettingsOpen = false;
+    if (this.activeTab === tab) {
+      this.renderHeaderAndBanner();
+      this.renderActiveTab();
+      return;
+    }
 
     this.recordingEpoch += 1;
 
@@ -484,6 +566,12 @@ export class YouTubeStudyPanel {
     if (this.authBannerEl) {
       this.authBannerEl.style.display = this.authRequired ? 'flex' : 'none';
     }
+    if (this.settingsBtnEl) {
+      this.settingsBtnEl.classList.toggle('lf-btn-active', this.isSettingsOpen);
+      if (typeof this.settingsBtnEl.setAttribute === 'function') {
+        this.settingsBtnEl.setAttribute('aria-pressed', this.isSettingsOpen ? 'true' : 'false');
+      }
+    }
     (['script', 'dictation', 'shadowing'] as StudyTab[]).forEach((tabId) => {
       const btn = this.tabButtons[tabId];
       if (btn) {
@@ -500,6 +588,12 @@ export class YouTubeStudyPanel {
 
     this.bodyContainer.replaceChildren();
     this.scriptListEl = null;
+    this.settingsControls = null;
+
+    if (this.isSettingsOpen) {
+      this.renderSettingsView(this.bodyContainer);
+      return;
+    }
 
     if (this.activeTab === 'script') {
       this.renderScriptTab(this.bodyContainer);
@@ -1183,7 +1277,7 @@ export class YouTubeStudyPanel {
       ? Math.max(1, Math.round((Date.now() - this.dictationSessionStartMs) / 1000))
       : 0;
 
-    chrome.runtime.sendMessage(
+    safeSendRuntimeMessage(
       {
         action: 'RECORD_DICTATION_SESSION',
         payload: {
@@ -1196,7 +1290,6 @@ export class YouTubeStudyPanel {
         },
       },
       (res) => {
-        void chrome.runtime.lastError;
         if (this.panelEl === null || this.videoId !== reqVideoId) {
           return;
         }
@@ -1216,7 +1309,10 @@ export class YouTubeStudyPanel {
         } else {
           this.dictationSaveStatus = {
             type: 'error',
-            message: res?.error || 'Could not save dictation session.',
+            message:
+              res?.error === EXTENSION_CONTEXT_INVALIDATED_ERROR
+                ? EXTENSION_CONTEXT_INVALIDATED_MESSAGE
+                : res?.error || 'Could not save dictation session.',
           };
         }
         this.renderActiveTab();
@@ -1674,7 +1770,7 @@ export class YouTubeStudyPanel {
         return;
       }
 
-      chrome.runtime.sendMessage(
+      safeSendRuntimeMessage(
         {
           action: 'SHADOWING_EVALUATE',
           payload: {
@@ -1686,7 +1782,6 @@ export class YouTubeStudyPanel {
           },
         },
         (res) => {
-          void chrome.runtime.lastError;
           if (
             this.panelEl === null ||
             this.videoId !== reqVideoId ||
@@ -1707,7 +1802,9 @@ export class YouTubeStudyPanel {
             this.renderHeaderAndBanner();
           } else {
             this.shadowingError =
-              res?.error || 'Speech evaluation failed. You can still replay your recording.';
+              res?.error === EXTENSION_CONTEXT_INVALIDATED_ERROR
+                ? EXTENSION_CONTEXT_INVALIDATED_MESSAGE
+                : res?.error || 'Speech evaluation failed. You can still replay your recording.';
           }
           this.renderActiveTab();
         },
@@ -1756,6 +1853,309 @@ export class YouTubeStudyPanel {
     this.isRecording = false;
     this.isEvaluatingSpeech = false;
     this.isPlayingMine = false;
+  }
+
+  /* ========================================================
+     SUBTITLE SETTINGS SUB-VIEW
+     ======================================================== */
+
+  private ensureSubtitleSettingsSync(): void {
+    if (this.subtitleSettingsSyncInitialized) return;
+    this.isDestroyed = false;
+    this.subtitleSettingsSyncInitialized = true;
+
+    const loadSeq = this.subtitleSettingsSeq;
+
+    this.subtitleSettingsUnsubscribe = subscribeSubtitleSettings((nextSettings) => {
+      if (this.isDestroyed || this.pendingSettingsWrites > 0) return;
+      this.subtitleSettingsSeq += 1;
+      this.subtitleSettings = nextSettings;
+      this.syncSettingsControlValues();
+    });
+
+    void loadSubtitleSettings().then((loaded) => {
+      if (this.isDestroyed || this.subtitleSettingsSeq !== loadSeq) return;
+      this.subtitleSettings = loaded;
+      this.syncSettingsControlValues();
+    });
+  }
+
+  private toggleSettingsView(): void {
+    this.isSettingsOpen = !this.isSettingsOpen;
+    this.renderHeaderAndBanner();
+    this.renderActiveTab();
+  }
+
+  private applySettingsPatch(patch: Partial<SubtitleSettings>): void {
+    this.subtitleSettingsSeq += 1;
+    const next = sanitizeSubtitleSettings({ ...this.subtitleSettings, ...patch });
+    this.subtitleSettings = next;
+    this.syncSettingsControlValues();
+    this.onSubtitleSettingsChange?.(next);
+
+    this.pendingSettingsWrites += 1;
+    void saveSubtitleSettings(patch).finally(() => {
+      this.pendingSettingsWrites = Math.max(0, this.pendingSettingsWrites - 1);
+    });
+  }
+
+  private handleResetSubtitleSettings(): void {
+    this.subtitleSettingsSeq += 1;
+    const defaults: SubtitleSettings = { ...DEFAULT_SUBTITLE_SETTINGS };
+    this.subtitleSettings = defaults;
+    this.syncSettingsControlValues();
+    this.onSubtitleSettingsChange?.(defaults);
+
+    this.pendingSettingsWrites += 1;
+    void resetSubtitleSettings().finally(() => {
+      this.pendingSettingsWrites = Math.max(0, this.pendingSettingsWrites - 1);
+    });
+  }
+
+  private syncSettingsControlValues(): void {
+    const controls = this.settingsControls;
+    if (!controls) return;
+
+    const s = this.subtitleSettings;
+    if (controls.displayMode.value !== s.displayMode) {
+      controls.displayMode.value = s.displayMode;
+    }
+
+    const syncRange = (input: HTMLInputElement, readout: HTMLElement, val: number, unit: string) => {
+      const strVal = String(val);
+      if (input.value !== strVal) {
+        input.value = strVal;
+      }
+      readout.textContent = `${val}${unit}`;
+    };
+
+    syncRange(controls.primaryFontSize, controls.primaryFontSizeValue, s.primaryFontSize, 'px');
+    syncRange(controls.secondaryFontSize, controls.secondaryFontSizeValue, s.secondaryFontSize, 'px');
+    syncRange(controls.bgOpacity, controls.bgOpacityValue, s.bgOpacity, '%');
+    syncRange(controls.bottomOffset, controls.bottomOffsetValue, s.bottomOffset, 'px');
+    syncRange(controls.maxWidth, controls.maxWidthValue, s.maxWidth, '%');
+
+    if (controls.primaryColor.value !== s.primaryColor) {
+      controls.primaryColor.value = s.primaryColor;
+    }
+    controls.primaryColorValue.textContent = s.primaryColor;
+
+    if (controls.secondaryColor.value !== s.secondaryColor) {
+      controls.secondaryColor.value = s.secondaryColor;
+    }
+    controls.secondaryColorValue.textContent = s.secondaryColor;
+  }
+
+  private renderSettingsView(root: HTMLElement): void {
+    const view = el('div', 'lf-sp-settings-view');
+
+    // Header row inside settings view
+    const headerRow = el('div', 'lf-sp-row lf-sp-between lf-sp-settings-header');
+    const title = el('div', 'lf-sp-settings-title', 'Tùy chỉnh phụ đề');
+    const backBtn = el('button', 'lf-sp-btn lf-btn-secondary lf-sp-settings-back-btn', 'Quay lại');
+    backBtn.type = 'button';
+    backBtn.title = 'Back to study tab';
+    isolateKeyboardEvents(backBtn);
+    backBtn.addEventListener('click', () => {
+      this.isSettingsOpen = false;
+      this.renderHeaderAndBanner();
+      this.renderActiveTab();
+    });
+    headerRow.appendChild(title);
+    headerRow.appendChild(backBtn);
+    view.appendChild(headerRow);
+
+    // Display Mode selector
+    const modeField = el('div', 'lf-sp-setting-field lf-sp-setting-field-full');
+    const modeHead = el('div', 'lf-sp-setting-head');
+    modeHead.appendChild(el('span', 'lf-sp-setting-label', 'Chế độ hiển thị'));
+    modeField.appendChild(modeHead);
+
+    const displaySelect = el('select', 'lf-sp-input lf-sp-setting-select');
+    displaySelect.dataset.setting = 'displayMode';
+    if (typeof displaySelect.setAttribute === 'function') {
+      displaySelect.setAttribute('aria-label', 'Chế độ hiển thị');
+    }
+    isolateKeyboardEvents(displaySelect);
+
+    const modeOptions: Array<{ value: SubtitleDisplayMode; label: string }> = [
+      { value: 'bilingual', label: 'Song ngữ (Gốc + Việt)' },
+      { value: 'primary_only', label: 'Chỉ tiếng Anh (Gốc)' },
+      { value: 'translation_only', label: 'Chỉ tiếng Việt (Dịch)' },
+      { value: 'off', label: 'Tắt phụ đề overlay' },
+    ];
+    modeOptions.forEach(({ value, label }) => {
+      const opt = el('option', undefined, label);
+      opt.value = value;
+      if (value === this.subtitleSettings.displayMode) {
+        opt.selected = true;
+      }
+      displaySelect.appendChild(opt);
+    });
+    displaySelect.value = this.subtitleSettings.displayMode;
+    displaySelect.addEventListener('change', () => {
+      this.applySettingsPatch({
+        displayMode: displaySelect.value as SubtitleDisplayMode,
+      });
+    });
+    modeField.appendChild(displaySelect);
+    view.appendChild(modeField);
+
+    // 2-column compact slider & color grid
+    const grid = el('div', 'lf-sp-settings-grid');
+
+    type NumericSettingKey =
+      | 'primaryFontSize'
+      | 'secondaryFontSize'
+      | 'bgOpacity'
+      | 'bottomOffset'
+      | 'maxWidth';
+
+    const buildRangeControl = (
+      key: NumericSettingKey,
+      label: string,
+      min: number,
+      max: number,
+      step: number,
+      unit: string,
+      fullWidth = false,
+    ): { input: HTMLInputElement; valueEl: HTMLElement } => {
+      const field = el(
+        'div',
+        `lf-sp-setting-field${fullWidth ? ' lf-sp-setting-field-full' : ''}`,
+      );
+      const head = el('div', 'lf-sp-setting-head');
+      head.appendChild(el('span', 'lf-sp-setting-label', label));
+      const initialVal = this.subtitleSettings[key];
+      const valueEl = el('span', 'lf-sp-setting-value', `${initialVal}${unit}`);
+      head.appendChild(valueEl);
+      field.appendChild(head);
+
+      const input = el('input', 'lf-sp-setting-range');
+      input.type = 'range';
+      input.min = String(min);
+      input.max = String(max);
+      input.step = String(step);
+      input.value = String(initialVal);
+      input.dataset.setting = key;
+      if (typeof input.setAttribute === 'function') {
+        input.setAttribute('min', String(min));
+        input.setAttribute('max', String(max));
+        input.setAttribute('step', String(step));
+        input.setAttribute('aria-label', label);
+      }
+      isolateKeyboardEvents(input);
+
+      input.addEventListener('input', () => {
+        const parsed = Number(input.value);
+        if (!Number.isFinite(parsed)) return;
+        this.applySettingsPatch({ [key]: parsed });
+      });
+      input.addEventListener('change', () => {
+        const parsed = Number(input.value);
+        if (!Number.isFinite(parsed)) return;
+        const candidate = sanitizeSubtitleSettings({ ...this.subtitleSettings, [key]: parsed });
+        if (candidate[key] !== this.subtitleSettings[key]) {
+          this.applySettingsPatch({ [key]: parsed });
+        }
+      });
+
+      field.appendChild(input);
+      grid.appendChild(field);
+      return { input, valueEl };
+    };
+
+    type ColorSettingKey = 'primaryColor' | 'secondaryColor';
+
+    const buildColorControl = (
+      key: ColorSettingKey,
+      label: string,
+    ): { input: HTMLInputElement; valueEl: HTMLElement } => {
+      const field = el('div', 'lf-sp-setting-field');
+      const head = el('div', 'lf-sp-setting-head');
+      head.appendChild(el('span', 'lf-sp-setting-label', label));
+      field.appendChild(head);
+
+      const row = el('div', 'lf-sp-setting-color-row');
+      const input = el('input', 'lf-sp-setting-color');
+      input.type = 'color';
+      input.value = this.subtitleSettings[key];
+      input.dataset.setting = key;
+      if (typeof input.setAttribute === 'function') {
+        input.setAttribute('aria-label', label);
+      }
+      isolateKeyboardEvents(input);
+
+      const valueEl = el('span', 'lf-sp-setting-value', this.subtitleSettings[key]);
+
+      input.addEventListener('input', () => {
+        this.applySettingsPatch({ [key]: input.value });
+      });
+      input.addEventListener('change', () => {
+        const candidate = sanitizeSubtitleSettings({
+          ...this.subtitleSettings,
+          [key]: input.value,
+        });
+        if (candidate[key] !== this.subtitleSettings[key]) {
+          this.applySettingsPatch({ [key]: input.value });
+        }
+      });
+
+      row.appendChild(input);
+      row.appendChild(valueEl);
+      field.appendChild(row);
+      grid.appendChild(field);
+      return { input, valueEl };
+    };
+
+    const primaryFontSize = buildRangeControl('primaryFontSize', 'Cỡ chữ gốc', 14, 36, 1, 'px');
+    const secondaryFontSize = buildRangeControl('secondaryFontSize', 'Cỡ chữ dịch', 12, 28, 1, 'px');
+    const primaryColor = buildColorControl('primaryColor', 'Màu chữ gốc');
+    const secondaryColor = buildColorControl('secondaryColor', 'Màu chữ dịch');
+    const bgOpacity = buildRangeControl('bgOpacity', 'Độ mờ nền', 0, 100, 1, '%');
+    const bottomOffset = buildRangeControl('bottomOffset', 'Vị trí từ đáy', 20, 160, 2, 'px');
+    const maxWidth = buildRangeControl('maxWidth', 'Độ rộng tối đa', 40, 95, 1, '%', true);
+
+    view.appendChild(grid);
+
+    // Footer with Reset to Default button
+    const footer = el('div', 'lf-sp-settings-footer');
+    const resetBtn = el(
+      'button',
+      'lf-sp-btn lf-btn-secondary lf-sp-reset-settings-btn',
+      'Khôi phục mặc định',
+    );
+    resetBtn.type = 'button';
+    resetBtn.title = 'Reset to Default';
+    if (typeof resetBtn.setAttribute === 'function') {
+      resetBtn.setAttribute('aria-label', 'Reset to Default');
+    }
+    isolateKeyboardEvents(resetBtn);
+    resetBtn.addEventListener('click', () => {
+      this.handleResetSubtitleSettings();
+    });
+    footer.appendChild(resetBtn);
+    view.appendChild(footer);
+
+    this.settingsControls = {
+      displayMode: displaySelect,
+      primaryFontSize: primaryFontSize.input,
+      primaryFontSizeValue: primaryFontSize.valueEl,
+      secondaryFontSize: secondaryFontSize.input,
+      secondaryFontSizeValue: secondaryFontSize.valueEl,
+      primaryColor: primaryColor.input,
+      primaryColorValue: primaryColor.valueEl,
+      secondaryColor: secondaryColor.input,
+      secondaryColorValue: secondaryColor.valueEl,
+      bgOpacity: bgOpacity.input,
+      bgOpacityValue: bgOpacity.valueEl,
+      bottomOffset: bottomOffset.input,
+      bottomOffsetValue: bottomOffset.valueEl,
+      maxWidth: maxWidth.input,
+      maxWidthValue: maxWidth.valueEl,
+    };
+
+    root.appendChild(view);
   }
 
   /* ========================================================

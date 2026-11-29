@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { YouTubeStudyPanel } from './study-panel.js';
 import * as audioRecorder from './audio-recorder.js';
+import {
+  DEFAULT_SUBTITLE_SETTINGS,
+  SUBTITLE_SETTINGS_STORAGE_KEY,
+  type SubtitleSettings,
+} from './subtitle-settings.js';
 
 interface FakeEvent {
   type: string;
@@ -84,6 +89,10 @@ class FakeElement extends FakeNode {
   title = '';
   placeholder = '';
   value = '';
+  min = '';
+  max = '';
+  step = '';
+  selected = false;
   checked = false;
   disabled = false;
   style: Record<string, string> = {};
@@ -93,9 +102,18 @@ class FakeElement extends FakeNode {
   offsetHeight = 40;
   clientHeight = 200;
   scrollTop = 0;
+  private attrs: Record<string, string> = {};
   private _className = '';
   readonly classList: FakeClassList;
   private listeners = new Map<string, Array<(e: any) => void>>();
+
+  setAttribute(name: string, val: string): void {
+    this.attrs[name] = val;
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attrs[name] ?? null;
+  }
 
   constructor(tagName: string) {
     super('');
@@ -296,7 +314,12 @@ describe('YouTubeStudyPanel', () => {
   let originalFileReader: unknown;
   let mockVideo: any;
   let maskSpy: ReturnType<typeof vi.fn<(masked: boolean) => void>>;
+  let settingsChangeSpy: ReturnType<typeof vi.fn<(settings: SubtitleSettings) => void>>;
   let sendMessageMock: ReturnType<typeof vi.fn>;
+  let storageStore: Record<string, unknown>;
+  let storageChangeListeners: Array<
+    (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => void
+  >;
 
   const sampleSegments = [
     { index: 0, startSeconds: 1, endSeconds: 5, text: 'The startup needs infrastructure.', translation: 'Khởi nghiệp cần hạ tầng.' },
@@ -313,9 +336,40 @@ describe('YouTubeStudyPanel', () => {
     (globalThis as any).document = fakeDoc;
 
     sendMessageMock = vi.fn();
+    storageStore = {};
+    storageChangeListeners = [];
     (globalThis as any).chrome = {
       runtime: {
+        lastError: undefined,
         sendMessage: sendMessageMock,
+      },
+      storage: {
+        local: {
+          get: vi.fn((keys: string[], cb: (res: Record<string, unknown>) => void) => {
+            const out: Record<string, unknown> = {};
+            for (const key of keys) {
+              if (storageStore[key] !== undefined) out[key] = structuredClone(storageStore[key]);
+            }
+            cb(out);
+          }),
+          set: vi.fn((items: Record<string, unknown>, cb?: () => void) => {
+            const changes: Record<string, chrome.storage.StorageChange> = {};
+            for (const [k, v] of Object.entries(items)) {
+              changes[k] = { oldValue: storageStore[k], newValue: structuredClone(v) };
+              storageStore[k] = structuredClone(v);
+            }
+            cb?.();
+            storageChangeListeners.forEach((fn) => fn(changes, 'local'));
+          }),
+        },
+        onChanged: {
+          addListener: vi.fn((fn) => {
+            storageChangeListeners.push(fn);
+          }),
+          removeListener: vi.fn((fn) => {
+            storageChangeListeners = storageChangeListeners.filter((l) => l !== fn);
+          }),
+        },
       },
     };
 
@@ -330,6 +384,7 @@ describe('YouTubeStudyPanel', () => {
     };
 
     maskSpy = vi.fn<(masked: boolean) => void>();
+    settingsChangeSpy = vi.fn<(settings: SubtitleSettings) => void>();
   });
 
   afterEach(() => {
@@ -344,6 +399,7 @@ describe('YouTubeStudyPanel', () => {
     const panel = new YouTubeStudyPanel({
       getVideoElement: () => mockVideo,
       onMaskSubtitlesChange: maskSpy,
+      onSubtitleSettingsChange: settingsChangeSpy,
     });
     panel.setVideoData({
       videoId: 'vid-123',
@@ -764,6 +820,224 @@ describe('YouTubeStudyPanel', () => {
     expect(rows[0].classList.contains('lf-cue-active')).toBe(false);
     expect(rows[1].classList.contains('lf-cue-active')).toBe(false);
     expect(rows[2].classList.contains('lf-cue-active')).toBe(true);
+
+    studyPanel.destroy();
+  });
+
+  it('toggles Subtitle Settings view via ⚙ button while preserving active tab and dictation progress', async () => {
+    const studyPanel = createPanel();
+    const panelEl = fakeDoc.getElementById('linguaflow-study-panel')!;
+
+    // Switch to Dictation tab and advance a keyword blank to create in-progress state
+    findButtonByText(panelEl, 'Dictation').click();
+    const input = panelEl.querySelector('lf-dictation-input')!;
+    input.value = 'startup';
+    input.dispatchEvent({ type: 'input' });
+    input.dispatchEvent({ type: 'keydown', key: 'Enter' });
+    expect(panelEl.querySelector('lf-pill-correct')?.textContent).toBe('startup ✓');
+
+    const settingsBtn = panelEl.querySelector('lf-sp-settings-btn')!;
+    expect(settingsBtn.getAttribute('aria-label')).toBe('Subtitle Settings');
+    expect(settingsBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(settingsBtn.classList.contains('lf-btn-active')).toBe(false);
+
+    // Open settings view
+    settingsBtn.click();
+    expect(settingsBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(settingsBtn.classList.contains('lf-btn-active')).toBe(true);
+    expect(panelEl.querySelector('lf-sp-settings-view')).not.toBeNull();
+    expect(panelEl.querySelector('lf-sp-settings-title')?.textContent).toBe('Tùy chỉnh phụ đề');
+
+    // Close settings via "Quay lại" button -> returns to Dictation tab with progress intact
+    findButtonByText(panelEl, 'Quay lại').click();
+    expect(settingsBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(settingsBtn.classList.contains('lf-btn-active')).toBe(false);
+    expect(panelEl.querySelector('lf-sp-settings-view')).toBeNull();
+    expect(panelEl.querySelector('lf-pill-correct')?.textContent).toBe('startup ✓');
+
+    // Re-open settings and toggle closed with ⚙ button
+    settingsBtn.click();
+    expect(panelEl.querySelector('lf-sp-settings-view')).not.toBeNull();
+    settingsBtn.click();
+    expect(panelEl.querySelector('lf-sp-settings-view')).toBeNull();
+    expect(panelEl.querySelector('lf-pill-correct')?.textContent).toBe('startup ✓');
+
+    studyPanel.destroy();
+    expect(storageChangeListeners.length).toBe(0);
+  });
+
+  it('updates readouts, previews instantaneously, persists patches, and resets to defaults in Subtitle Settings', async () => {
+    storageStore[SUBTITLE_SETTINGS_STORAGE_KEY] = {
+      ...DEFAULT_SUBTITLE_SETTINGS,
+      primaryFontSize: 22,
+      bgOpacity: 75,
+    };
+
+    const studyPanel = createPanel();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const panelEl = fakeDoc.getElementById('linguaflow-study-panel')!;
+    panelEl.querySelector('lf-sp-settings-btn')!.click();
+
+    const findSettingEl = (key: string) => {
+      const all = panelEl
+        .querySelectorAll('lf-sp-setting-select')
+        .concat(panelEl.querySelectorAll('lf-sp-setting-range'))
+        .concat(panelEl.querySelectorAll('lf-sp-setting-color'));
+      const found = all.find((node) => node.dataset.setting === key);
+      if (!found) throw new Error(`Setting control "${key}" not found`);
+      return found;
+    };
+
+    const displaySelect = findSettingEl('displayMode');
+    const primarySizeRange = findSettingEl('primaryFontSize');
+    const secondarySizeRange = findSettingEl('secondaryFontSize');
+    const primaryColorInput = findSettingEl('primaryColor');
+    const secondaryColorInput = findSettingEl('secondaryColor');
+    const bgOpacityRange = findSettingEl('bgOpacity');
+    const bottomOffsetRange = findSettingEl('bottomOffset');
+    const maxWidthRange = findSettingEl('maxWidth');
+
+    expect(primarySizeRange.value).toBe('22');
+    expect(bgOpacityRange.value).toBe('75');
+
+    // Keyboard events inside settings controls must not bubble to YouTube document
+    const bodyKeySpy = vi.fn();
+    fakeDoc.body.addEventListener('keydown', bodyKeySpy);
+    primarySizeRange.dispatchEvent({ type: 'keydown', key: 'ArrowRight' });
+    displaySelect.dispatchEvent({ type: 'keydown', key: 'a' });
+    expect(bodyKeySpy).not.toHaveBeenCalled();
+
+    // 1. Change Display Mode
+    displaySelect.value = 'primary_only';
+    displaySelect.dispatchEvent({ type: 'change' });
+    expect(settingsChangeSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ displayMode: 'primary_only' }),
+    );
+
+    // 2. Drag Primary Font Size slider (DOM node must remain intact across input events)
+    primarySizeRange.value = '30';
+    primarySizeRange.dispatchEvent({ type: 'input' });
+    expect(findSettingEl('primaryFontSize')).toBe(primarySizeRange);
+    expect(primarySizeRange.parentElement?.querySelector('lf-sp-setting-value')?.textContent).toBe(
+      '30px',
+    );
+    expect(settingsChangeSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ primaryFontSize: 30 }),
+    );
+
+    // 3. Drag Secondary Font Size, BG Opacity, Bottom Offset, Max Width, and Color Pickers
+    secondarySizeRange.value = '18';
+    secondarySizeRange.dispatchEvent({ type: 'input' });
+    expect(
+      secondarySizeRange.parentElement?.querySelector('lf-sp-setting-value')?.textContent,
+    ).toBe('18px');
+
+    primaryColorInput.value = '#38bdf8';
+    primaryColorInput.dispatchEvent({ type: 'input' });
+    expect(
+      primaryColorInput.parentElement?.querySelector('lf-sp-setting-value')?.textContent,
+    ).toBe('#38bdf8');
+
+    secondaryColorInput.value = '#fef08a';
+    secondaryColorInput.dispatchEvent({ type: 'input' });
+    expect(
+      secondaryColorInput.parentElement?.querySelector('lf-sp-setting-value')?.textContent,
+    ).toBe('#fef08a');
+
+    bgOpacityRange.value = '55';
+    bgOpacityRange.dispatchEvent({ type: 'input' });
+    expect(bgOpacityRange.parentElement?.querySelector('lf-sp-setting-value')?.textContent).toBe(
+      '55%',
+    );
+
+    bottomOffsetRange.value = '110';
+    bottomOffsetRange.dispatchEvent({ type: 'input' });
+    expect(
+      bottomOffsetRange.parentElement?.querySelector('lf-sp-setting-value')?.textContent,
+    ).toBe('110px');
+
+    maxWidthRange.value = '72';
+    maxWidthRange.dispatchEvent({ type: 'input' });
+    expect(maxWidthRange.parentElement?.querySelector('lf-sp-setting-value')?.textContent).toBe(
+      '72%',
+    );
+
+    // Allow serialized writeQueue to flush all queued writes
+    await vi.waitFor(() => {
+      expect(storageStore[SUBTITLE_SETTINGS_STORAGE_KEY]).toEqual({
+        displayMode: 'primary_only',
+        primaryFontSize: 30,
+        secondaryFontSize: 18,
+        primaryColor: '#38bdf8',
+        secondaryColor: '#fef08a',
+        bgOpacity: 55,
+        bottomOffset: 110,
+        maxWidth: 72,
+      });
+    });
+
+    // 4. Reset to Default restores DEFAULT_SUBTITLE_SETTINGS in UI, preview, and storage
+    findButtonByText(panelEl, 'Khôi phục mặc định').click();
+    expect(displaySelect.value).toBe(DEFAULT_SUBTITLE_SETTINGS.displayMode);
+    expect(primarySizeRange.value).toBe(String(DEFAULT_SUBTITLE_SETTINGS.primaryFontSize));
+    expect(primarySizeRange.parentElement?.querySelector('lf-sp-setting-value')?.textContent).toBe(
+      `${DEFAULT_SUBTITLE_SETTINGS.primaryFontSize}px`,
+    );
+    expect(primaryColorInput.value).toBe(DEFAULT_SUBTITLE_SETTINGS.primaryColor);
+    expect(settingsChangeSpy).toHaveBeenLastCalledWith(DEFAULT_SUBTITLE_SETTINGS);
+
+    await vi.waitFor(() => {
+      expect(storageStore[SUBTITLE_SETTINGS_STORAGE_KEY]).toEqual(DEFAULT_SUBTITLE_SETTINGS);
+    });
+
+    studyPanel.destroy();
+  });
+
+  it('handles Extension context invalidated errors gracefully during Dictation save and Shadowing evaluate', async () => {
+    vi.useFakeTimers();
+
+    class MockFileReader {
+      result = 'data:audio/webm;base64,MOCKAUDIO';
+      error = null;
+      onloadend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      readAsDataURL(_blob: Blob) {
+        this.onloadend?.();
+      }
+    }
+    (globalThis as any).FileReader = MockFileReader;
+
+    vi.spyOn(audioRecorder, 'startMicRecording').mockResolvedValue({
+      stop: vi.fn().mockResolvedValue(new Blob(['audio'], { type: 'audio/webm' })),
+      cancel: vi.fn(),
+      mimeType: 'audio/webm',
+    });
+
+    sendMessageMock.mockImplementation(() => {
+      throw new Error('Extension context invalidated.');
+    });
+
+    const studyPanel = createPanel();
+    const panelEl = fakeDoc.getElementById('linguaflow-study-panel')!;
+
+    // Dictation Save Session does not throw when sendMessage throws
+    findButtonByText(panelEl, 'Dictation').click();
+    expect(() => findButtonByText(panelEl, 'Save Session').click()).not.toThrow();
+    expect(panelEl.querySelector('lf-sp-save-status')?.textContent).toContain(
+      'Refresh this page (F5)',
+    );
+
+    // Shadowing Evaluate does not throw when sendMessage throws
+    findButtonByText(panelEl, 'Shadowing').click();
+    findButtonByText(panelEl, 'Record').click();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(() => findButtonByText(panelEl, 'Stop & Evaluate').click()).not.toThrow();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(panelEl.querySelector('lf-sp-feedback')?.textContent).toContain('Refresh this page (F5)');
 
     studyPanel.destroy();
   });

@@ -18,12 +18,16 @@ async function getStoredTokens(): Promise<StorageData> {
   });
 }
 
-async function refreshAccessToken(refreshToken: string): Promise<string | null> {
+async function refreshAccessToken(
+  refreshToken: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
   try {
     const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refreshToken }),
+      ...(signal ? { signal } : {}),
     });
 
     if (!res.ok) return null;
@@ -35,6 +39,9 @@ async function refreshAccessToken(refreshToken: string): Promise<string | null> 
     }
     return null;
   } catch (err) {
+    if (signal?.aborted) {
+      throw err;
+    }
     return null;
   }
 }
@@ -56,7 +63,7 @@ async function authenticatedFetch(endpoint: string, options: RequestInit = {}): 
   });
 
   if (res.status === 401 && refreshToken) {
-    const newToken = await refreshAccessToken(refreshToken);
+    const newToken = await refreshAccessToken(refreshToken, options.signal ?? undefined);
     if (newToken) {
       headers.set('Authorization', `Bearer ${newToken}`);
       res = await fetch(`${API_BASE_URL}${endpoint}`, {
@@ -229,15 +236,23 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   if (action === 'FETCH_VIDEO_TRANSCRIPT') {
-    authenticatedFetch('/video/transcript', {
+    const fetchOptions: RequestInit = {
       method: 'POST',
       body: JSON.stringify(payload),
-    })
+    };
+    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+      fetchOptions.signal = AbortSignal.timeout(20000);
+    }
+
+    authenticatedFetch('/video/transcript', fetchOptions)
       .then(async (res) => {
         let body: any = null;
         try {
           body = await res.json();
         } catch {
+          if (fetchOptions.signal?.aborted) {
+            throw fetchOptions.signal.reason || new DOMException('Aborted', 'AbortError');
+          }
           body = null;
         }
         if (res.status === 401 || body?.error?.code === 'UNAUTHORIZED') {
@@ -259,10 +274,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         }
       })
       .catch((err) => {
-        const isUnauthorized = err.message === 'UNAUTHORIZED';
+        const isUnauthorized = err?.message === 'UNAUTHORIZED';
+        const isTimeout =
+          Boolean(fetchOptions.signal?.aborted) ||
+          err?.name === 'TimeoutError' ||
+          err?.name === 'AbortError';
         sendResponse({
           success: false,
-          error: isUnauthorized ? 'UNAUTHORIZED' : err.message,
+          error: isUnauthorized
+            ? 'UNAUTHORIZED'
+            : isTimeout
+              ? 'Transcript request timed out'
+              : err?.message || 'Transcript request failed',
           code: isUnauthorized ? 'UNAUTHORIZED' : 'NETWORK_ERROR',
         });
       });

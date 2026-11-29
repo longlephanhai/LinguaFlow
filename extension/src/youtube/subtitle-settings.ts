@@ -156,22 +156,34 @@ function writeSubtitleSettings(settings: SubtitleSettings): Promise<SubtitleSett
   });
 }
 
+let writeQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+  const next = writeQueue.then(task, task);
+  writeQueue = next.catch(() => {});
+  return next;
+}
+
 /**
  * Merges a partial settings patch into stored subtitle settings and persists them.
+ * Serialized through writeQueue to prevent read-modify-write races during rapid slider drags.
  */
-export async function saveSubtitleSettings(
+export function saveSubtitleSettings(
   patch: Partial<SubtitleSettings>,
 ): Promise<SubtitleSettings> {
-  const current = await loadSubtitleSettings();
-  const merged = sanitizeSubtitleSettings({ ...current, ...patch });
-  return writeSubtitleSettings(merged);
+  return enqueueWrite(async () => {
+    const current = await loadSubtitleSettings();
+    const merged = sanitizeSubtitleSettings({ ...current, ...patch });
+    return writeSubtitleSettings(merged);
+  });
 }
 
 /**
  * Resets subtitle settings to defaults and persists them in chrome.storage.local.
+ * Serialized through writeQueue so earlier queued writes cannot overwrite a reset.
  */
 export function resetSubtitleSettings(): Promise<SubtitleSettings> {
-  return writeSubtitleSettings({ ...DEFAULT_SUBTITLE_SETTINGS });
+  return enqueueWrite(() => writeSubtitleSettings({ ...DEFAULT_SUBTITLE_SETTINGS }));
 }
 
 /**
@@ -180,7 +192,12 @@ export function resetSubtitleSettings(): Promise<SubtitleSettings> {
 export function subscribeSubtitleSettings(
   cb: (settings: SubtitleSettings) => void,
 ): () => void {
-  const onChanged = typeof chrome !== 'undefined' ? chrome?.storage?.onChanged : undefined;
+  let onChanged: chrome.storage.StorageChangedEvent | undefined;
+  try {
+    onChanged = typeof chrome !== 'undefined' ? chrome?.storage?.onChanged : undefined;
+  } catch {
+    return () => {};
+  }
   if (!onChanged || typeof onChanged.addListener !== 'function') {
     return () => {};
   }
@@ -194,7 +211,11 @@ export function subscribeSubtitleSettings(
     cb(sanitizeSubtitleSettings(changes[SUBTITLE_SETTINGS_STORAGE_KEY]?.newValue));
   };
 
-  onChanged.addListener(listener);
+  try {
+    onChanged.addListener(listener);
+  } catch {
+    return () => {};
+  }
   return () => {
     try {
       if (typeof onChanged.removeListener === 'function') {

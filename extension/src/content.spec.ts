@@ -193,6 +193,10 @@ class MockElement {
   title = '';
   placeholder = '';
   value = '';
+  min = '';
+  max = '';
+  step = '';
+  selected = false;
   checked = false;
   disabled = false;
   currentTime = 0;
@@ -316,7 +320,14 @@ class MockElement {
   }
 
   dispatchEvent(type: string) {
-    this.listeners.get(type)?.forEach((fn) => fn({ target: this, type }));
+    this.listeners.get(type)?.forEach((fn) =>
+      fn({
+        target: this,
+        type,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      }),
+    );
   }
 
   closest(selector: string): MockElement | null {
@@ -945,6 +956,368 @@ describe('Extension Content Script - Bilingual Subtitles, Settings & Dictation M
     } finally {
       (globalThis as any).requestAnimationFrame = originalRAF;
       (globalThis as any).cancelAnimationFrame = originalCAF;
+    }
+  });
+
+  it('guards initSubtitleSettings against stale loadSubtitleSettings overwriting an earlier subscribeSubtitleSettings update', async () => {
+    let resolveDelayedGet!: (res: Record<string, unknown>) => void;
+    ((globalThis as any).chrome.storage.local.get as ReturnType<typeof vi.fn>).mockImplementation(
+      (_keys: string[], cb: (res: Record<string, unknown>) => void) => {
+        resolveDelayedGet = cb;
+      },
+    );
+
+    const content = await import('./content.js');
+    // Import side-effect already called initSubtitleSettings(), reset and invoke explicitly
+    const initPromise = content.initSubtitleSettings();
+
+    // Live storage update arrives BEFORE loadSubtitleSettings() finishes
+    emitSettingsChange({
+      displayMode: 'primary_only',
+      primaryFontSize: 32,
+      bgOpacity: 45,
+    });
+
+    // Stale load resolves afterwards with older values
+    resolveDelayedGet({
+      [SUBTITLE_SETTINGS_STORAGE_KEY]: {
+        displayMode: 'bilingual',
+        primaryFontSize: 16,
+        bgOpacity: 95,
+      },
+    });
+
+    const result = await initPromise;
+    expect(result).toEqual(
+      expect.objectContaining({
+        displayMode: 'primary_only',
+        primaryFontSize: 32,
+        bgOpacity: 45,
+      }),
+    );
+
+    content.renderSubtitleText('Live update wins', 'Cập nhật mới thắng');
+    const container = (globalThis as any).document.getElementById(
+      'linguaflow-yt-subtitles',
+    ) as MockElement;
+    expect(container.getAttribute('data-display-mode')).toBe('primary_only');
+    expect(container.style.getPropertyValue('--lf-sub-primary-size')).toBe('32px');
+    expect(container.style.getPropertyValue('--lf-sub-bg-alpha')).toBe('0.45');
+  });
+
+  it('previews StudyPanel Subtitle Settings changes immediately on #linguaflow-yt-subtitles before storage roundtrip completes', async () => {
+    // Delay chrome.storage.local.set so we prove preview happens synchronously before storage resolves
+    let pendingSetCallbacks: Array<() => void> = [];
+    ((globalThis as any).chrome.storage.local.set as ReturnType<typeof vi.fn>).mockImplementation(
+      (items: Record<string, unknown>, cb?: () => void) => {
+        Object.assign(storageState, items);
+        if (cb) pendingSetCallbacks.push(cb);
+      },
+    );
+
+    const ccBtn = new MockElement('button');
+    ccBtn.className = 'ytp-subtitles-button';
+    ccBtn.setAttribute('aria-pressed', 'true');
+    moviePlayer.appendChild(ccBtn);
+
+    const content = await import('./content.js');
+    await content.initSubtitleSettings();
+    content.resetYouTubeStudyState();
+    content.fetchTranscriptForCurrentVideo();
+    content.renderSubtitleText('Preview instantly', 'Xem trước tức thì');
+
+    const panelEl = (globalThis as any).document.getElementById(
+      'linguaflow-study-panel',
+    ) as MockElement;
+    const settingsBtn = panelEl.querySelector('.lf-sp-settings-btn')!;
+    settingsBtn.dispatchEvent('click');
+
+    const fontSlider = panelEl
+      .querySelectorAll('.lf-sp-setting-range')
+      .find((el) => el.dataset.setting === 'primaryFontSize')!;
+    fontSlider.value = '31';
+    fontSlider.dispatchEvent('input');
+
+    const container = (globalThis as any).document.getElementById(
+      'linguaflow-yt-subtitles',
+    ) as MockElement;
+
+    // Even before storage.set callback resolves, overlay CSS variable is already updated
+    expect(container.style.getPropertyValue('--lf-sub-primary-size')).toBe('31px');
+
+    const modeSelect = panelEl.querySelector('.lf-sp-setting-select')!;
+    modeSelect.value = 'translation_only';
+    modeSelect.dispatchEvent('change');
+    expect(container.getAttribute('data-display-mode')).toBe('translation_only');
+    expect(container.querySelector('.lf-yt-sub-line.lf-primary')!.style.display).toBe('none');
+    expect(container.querySelector('.lf-yt-sub-line.lf-secondary')!.textContent).toBe(
+      'Xem trước tức thì',
+    );
+
+    // Flush any pending storage callbacks cleanly
+    while (pendingSetCallbacks.length > 0) {
+      const cb = pendingSetCallbacks.shift()!;
+      cb();
+      await Promise.resolve();
+    }
+
+    content.resetYouTubeStudyState();
+  });
+
+  it('handles Extension context invalidated gracefully in showExplanationPopup, fetchTranscriptForCurrentVideo, and handleYouTubeRouteCheck', async () => {
+    const content = await import('./content.js');
+    await content.initSubtitleSettings();
+    content.resetYouTubeStudyState();
+
+    // Case 1: sendMessage throws "Extension context invalidated."
+    sendMessageMock.mockImplementation(() => {
+      throw new Error('Extension context invalidated.');
+    });
+
+    const rect = { top: 10, bottom: 30, left: 20, right: 80, width: 60, height: 20 } as DOMRect;
+    expect(() =>
+      content.showExplanationPopup(
+        rect,
+        'ephemeral',
+        'Beauty is ephemeral.',
+        'https://www.youtube.com/watch?v=abc123XYZ',
+        'Test Video',
+      ),
+    ).not.toThrow();
+
+    const popup = (globalThis as any).document.getElementById('linguaflow-popup-card') as MockElement;
+    expect(popup.querySelector('.lf-error')?.textContent).toContain('Refresh this page (F5)');
+
+    expect(() => content.fetchTranscriptForCurrentVideo()).not.toThrow();
+    const panelEl = (globalThis as any).document.getElementById(
+      'linguaflow-study-panel',
+    ) as MockElement;
+    expect(panelEl.querySelector('.lf-sp-empty-state')?.textContent).toContain(
+      'Refresh this page (F5)',
+    );
+
+    // Case 2: real Chrome runtime wrapper invalidated (getManifest present, id: undefined)
+    (globalThis as any).chrome.runtime = {
+      id: undefined,
+      getManifest: () => ({}),
+      sendMessage: vi.fn(() => {
+        throw new Error('Extension context invalidated.');
+      }),
+    };
+
+    expect(() => content.handleYouTubeRouteCheck()).not.toThrow();
+    expect((globalThis as any).chrome.runtime.sendMessage).not.toHaveBeenCalled();
+
+    content.resetYouTubeStudyState();
+  });
+
+  it('clears transcript loading spinner via 22s watchdog, triggers caption fallback, and ignores late callbacks', async () => {
+    const originalFetch = (globalThis as any).fetch;
+    const fetchMock = vi.fn().mockResolvedValue({
+      json: async () => ({
+        events: [
+          {
+            tStartMs: 1000,
+            dDurationMs: 2500,
+            segs: [{ utf8: 'Fallback caption cue' }],
+          },
+        ],
+      }),
+    });
+    (globalThis as any).fetch = fetchMock;
+
+    try {
+      const content = await import('./content.js');
+      await content.initSubtitleSettings();
+      content.resetYouTubeStudyState();
+
+      vi.useFakeTimers();
+      (globalThis as any).document.scripts = [
+        {
+          textContent:
+            'var ytInitialPlayerResponse = {"captions":{"playerCaptionsTracklistRenderer":{"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?v=abc123XYZ","languageCode":"en"}]}}};',
+        },
+      ];
+
+      let capturedCallback: ((res: any) => void) | undefined;
+      sendMessageMock.mockImplementation((msg: { action: string }, cb?: (res: any) => void) => {
+        if (msg.action === 'FETCH_VIDEO_TRANSCRIPT') {
+          capturedCallback = cb;
+          // Intentionally never invoke cb to simulate a hung MV3 port
+        }
+      });
+
+      fetchMock.mockClear();
+      content.fetchTranscriptForCurrentVideo();
+
+      const panelEl = (globalThis as any).document.getElementById(
+        'linguaflow-study-panel',
+      ) as MockElement;
+      expect(panelEl.querySelector('.lf-sp-empty-state')?.textContent).toContain(
+        'Loading transcript...',
+      );
+
+      // Advance 22s -> watchdog fires
+      await vi.advanceTimersByTimeAsync(22000);
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        'https://www.youtube.com/api/timedtext?v=abc123XYZ&fmt=json3',
+      );
+      expect(panelEl.querySelector('.lf-sp-cue-text')?.textContent).toBe('Fallback caption cue');
+
+      // Late backend callback arriving after watchdog settled must be ignored (no overwrite)
+      expect(capturedCallback).toBeDefined();
+      (capturedCallback as ((res: any) => void) | undefined)?.({
+        success: false,
+        error: 'Late error should not overwrite fallback',
+      });
+      expect(panelEl.querySelector('.lf-sp-cue-text')?.textContent).toBe('Fallback caption cue');
+
+      content.resetYouTubeStudyState();
+    } finally {
+      (globalThis as any).fetch = originalFetch;
+      vi.useRealTimers();
+    }
+  });
+
+  it('cancels pending 22s transcript watchdog cleanly on resetYouTubeStudyState and navigation', async () => {
+    const originalFetch = (globalThis as any).fetch;
+    const fetchMock = vi.fn();
+    (globalThis as any).fetch = fetchMock;
+
+    try {
+      const content = await import('./content.js');
+      await content.initSubtitleSettings();
+      content.resetYouTubeStudyState();
+
+      vi.useFakeTimers();
+      (globalThis as any).document.scripts = [
+        {
+          textContent:
+            'var ytInitialPlayerResponse = {"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?v=abc123XYZ","languageCode":"en"}]};',
+        },
+      ];
+
+      sendMessageMock.mockImplementation(() => {
+        // Hung request
+      });
+      fetchMock.mockClear();
+
+      content.fetchTranscriptForCurrentVideo();
+
+      // Reset before 22s elapses
+      content.resetYouTubeStudyState();
+      await vi.advanceTimersByTimeAsync(25000);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // Now navigate to video 1 (hung) then quickly navigate to video 2 (succeeds)
+      (globalThis as any).window.location.search = '?v=videoOne';
+      content.fetchTranscriptForCurrentVideo();
+
+      sendMessageMock.mockImplementation((msg: { action: string }, cb?: (res: any) => void) => {
+        if (msg.action === 'FETCH_VIDEO_TRANSCRIPT') {
+          cb?.({
+            success: true,
+            data: {
+              videoTitle: 'Video Two',
+              segments: [{ index: 0, startSeconds: 0, endSeconds: 3, text: 'Video two cue', translation: 'Câu 2' }],
+            },
+          });
+        }
+      });
+
+      (globalThis as any).window.location.search = '?v=videoTwo';
+      content.fetchTranscriptForCurrentVideo();
+
+      await vi.advanceTimersByTimeAsync(25000);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      const panelEl = (globalThis as any).document.getElementById(
+        'linguaflow-study-panel',
+      ) as MockElement;
+      expect(panelEl.querySelector('.lf-sp-cue-text')?.textContent).toBe('Video two cue');
+
+      content.resetYouTubeStudyState();
+    } finally {
+      (globalThis as any).fetch = originalFetch;
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not let a stale Video A response clear Video B watchdog timer', async () => {
+    const originalFetch = (globalThis as any).fetch;
+    const fetchMock = vi.fn().mockResolvedValue({
+      json: async () => ({
+        events: [
+          {
+            tStartMs: 2000,
+            dDurationMs: 2500,
+            segs: [{ utf8: 'Video B fallback caption' }],
+          },
+        ],
+      }),
+    });
+    (globalThis as any).fetch = fetchMock;
+
+    try {
+      const content = await import('./content.js');
+      await content.initSubtitleSettings();
+      content.resetYouTubeStudyState();
+
+      vi.useFakeTimers();
+      (globalThis as any).document.scripts = [
+        {
+          textContent:
+            'var ytInitialPlayerResponse = {"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?v=videoB","languageCode":"en"}]};',
+        },
+      ];
+
+      let videoACallback: ((res: any) => void) | undefined;
+      sendMessageMock.mockImplementation((msg: { action: string; payload?: any }, cb?: (res: any) => void) => {
+        if (msg.action === 'FETCH_VIDEO_TRANSCRIPT') {
+          if (msg.payload?.videoUrl?.includes('videoA')) {
+            videoACallback = cb;
+          }
+          // Video B stays hung
+        }
+      });
+
+      fetchMock.mockClear();
+
+      // Start Video A
+      (globalThis as any).window.location.search = '?v=videoA';
+      (globalThis as any).window.location.href = 'https://www.youtube.com/watch?v=videoA';
+      content.fetchTranscriptForCurrentVideo();
+
+      // Navigate to Video B before Video A responds
+      (globalThis as any).window.location.search = '?v=videoB';
+      (globalThis as any).window.location.href = 'https://www.youtube.com/watch?v=videoB';
+      content.fetchTranscriptForCurrentVideo();
+
+      // Stale Video A response arrives -> must NOT clear Video B's watchdog
+      expect(videoACallback).toBeDefined();
+      (videoACallback as ((res: any) => void) | undefined)?.({
+        success: false,
+        error: 'Stale failure from Video A',
+      });
+
+      // Advance 22s -> Video B's watchdog must STILL fire and trigger fallback
+      await vi.advanceTimersByTimeAsync(22000);
+      expect(fetchMock).toHaveBeenCalledWith(
+        'https://www.youtube.com/api/timedtext?v=videoB&fmt=json3',
+      );
+
+      const panelEl = (globalThis as any).document.getElementById(
+        'linguaflow-study-panel',
+      ) as MockElement;
+      expect(panelEl.querySelector('.lf-sp-cue-text')?.textContent).toBe(
+        'Video B fallback caption',
+      );
+
+      content.resetYouTubeStudyState();
+    } finally {
+      (globalThis as any).fetch = originalFetch;
+      vi.useRealTimers();
     }
   });
 });
