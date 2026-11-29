@@ -64,16 +64,115 @@ describe('VideoController (e2e)', () => {
 
       expect(res.status).toBe(400);
       expect(res.body.success).toBe(false);
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
     });
 
-    it('should return transcript data wrapped in standard envelope', async () => {
+    it('should validate translationLanguage (reject invalid type or > 10 chars)', async () => {
+      const invalidTypeRes = await request(app.getHttpServer())
+        .post('/video/transcript')
+        .send({
+          videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+          translationLanguage: 123,
+        });
+
+      expect(invalidTypeRes.status).toBe(400);
+      expect(invalidTypeRes.body.success).toBe(false);
+      expect(invalidTypeRes.body.error.code).toBe('VALIDATION_ERROR');
+
+      const tooLongRes = await request(app.getHttpServer())
+        .post('/video/transcript')
+        .send({
+          videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+          translationLanguage: 'toolonglang1',
+        });
+
+      expect(tooLongRes.status).toBe(400);
+      expect(tooLongRes.body.success).toBe(false);
+      expect(tooLongRes.body.error.code).toBe('VALIDATION_ERROR');
+    });
+
+    it('should accept empty string or "none" translationLanguage through DTO validation', async () => {
       mockVideoService.getTranscript.mockResolvedValue({
         videoId: 'dQw4w9WgXcQ',
         provider: 'youtube',
         videoTitle: 'Sample Video',
         durationSeconds: 212,
+        translationLanguage: null,
+        segments: [],
+      });
+
+      const emptyRes = await request(app.getHttpServer())
+        .post('/video/transcript')
+        .send({
+          videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+          translationLanguage: '',
+        });
+
+      expect(emptyRes.status).toBe(201);
+      expect(emptyRes.body.success).toBe(true);
+      expect(emptyRes.body.data.translationLanguage).toBeNull();
+      expect(mockVideoService.getTranscript).toHaveBeenCalledWith({
+        videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        translationLanguage: '',
+      });
+
+      const noneRes = await request(app.getHttpServer())
+        .post('/video/transcript')
+        .send({
+          videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+          translationLanguage: 'none',
+        });
+
+      expect(noneRes.status).toBe(201);
+      expect(noneRes.body.success).toBe(true);
+      expect(noneRes.body.data.translationLanguage).toBeNull();
+    });
+
+    it('should accept null translationLanguage and return transcript with translationLanguage: null', async () => {
+      mockVideoService.getTranscript.mockResolvedValue({
+        videoId: 'dQw4w9WgXcQ',
+        provider: 'youtube',
+        videoTitle: 'Sample Video',
+        durationSeconds: 212,
+        translationLanguage: null,
         segments: [
           { index: 0, startSeconds: 1.0, endSeconds: 3.5, text: 'Hello world', translation: null },
+        ],
+      });
+
+      const res = await request(app.getHttpServer())
+        .post('/video/transcript')
+        .send({
+          videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+          language: 'en',
+          translationLanguage: null,
+        });
+
+      expect(res.status).toBe(201);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.translationLanguage).toBeNull();
+      expect(mockVideoService.getTranscript).toHaveBeenCalledWith({
+        videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        language: 'en',
+        translationLanguage: null,
+      });
+    });
+
+    it('should return bilingual transcript data wrapped in standard envelope', async () => {
+      mockVideoService.getTranscript.mockResolvedValue({
+        videoId: 'dQw4w9WgXcQ',
+        provider: 'youtube',
+        videoTitle: 'Sample Video',
+        durationSeconds: 212,
+        translationLanguage: 'vi',
+        segments: [
+          {
+            index: 0,
+            startSeconds: 1.0,
+            endSeconds: 3.5,
+            text: 'Hello world',
+            translation: 'Xin chào thế giới',
+          },
         ],
       });
 
@@ -87,7 +186,9 @@ describe('VideoController (e2e)', () => {
       expect(res.status).toBe(201);
       expect(res.body.success).toBe(true);
       expect(res.body.data.videoId).toBe('dQw4w9WgXcQ');
+      expect(res.body.data.translationLanguage).toBe('vi');
       expect(res.body.data.segments).toHaveLength(1);
+      expect(res.body.data.segments[0].translation).toBe('Xin chào thế giới');
     });
 
     it('should return 401 UNAUTHORIZED when JwtAuthGuard is active and no token is provided', async () => {

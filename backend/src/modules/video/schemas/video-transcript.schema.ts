@@ -32,6 +32,9 @@ export class VideoTranscript extends Document {
   @Prop({ required: true, default: 'en', trim: true })
   language: string;
 
+  @Prop({ type: String, default: 'vi', trim: true })
+  translationLanguage: string | null;
+
   @Prop({ required: true, trim: true })
   videoTitle: string;
 

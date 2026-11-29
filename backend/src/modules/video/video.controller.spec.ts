@@ -22,13 +22,14 @@ describe('VideoController', () => {
   });
 
   describe('POST /video/transcript', () => {
-    it('should delegate to videoService.getTranscript', async () => {
+    it('should delegate to videoService.getTranscript with default translationLanguage', async () => {
       const dto = { videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', language: 'en' };
       const expectedResult = {
         videoId: 'dQw4w9WgXcQ',
         provider: 'youtube',
         videoTitle: 'Test Video',
         durationSeconds: 212,
+        translationLanguage: 'vi',
         segments: [],
       };
 
@@ -38,6 +39,29 @@ describe('VideoController', () => {
 
       expect(mockVideoService.getTranscript).toHaveBeenCalledWith(dto);
       expect(result).toBe(expectedResult);
+    });
+
+    it('should forward explicit translationLanguage (null or string) to videoService.getTranscript', async () => {
+      const dto = {
+        videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        language: 'en',
+        translationLanguage: null,
+      };
+      const expectedResult = {
+        videoId: 'dQw4w9WgXcQ',
+        provider: 'youtube',
+        videoTitle: 'Test Video',
+        durationSeconds: 212,
+        translationLanguage: null,
+        segments: [],
+      };
+
+      mockVideoService.getTranscript.mockResolvedValue(expectedResult);
+
+      const result = await controller.getTranscript(dto);
+
+      expect(mockVideoService.getTranscript).toHaveBeenCalledWith(dto);
+      expect(result.translationLanguage).toBeNull();
     });
   });
 });
