@@ -9,6 +9,12 @@ import {
 
 const INNERTUBE_CLIENT_VERSION = '20.10.38';
 const FETCH_TIMEOUT_MS = 10000;
+const GOOGLE_TRANSLATE_BATCH_SIZE = 60;
+const GOOGLE_TRANSLATE_MAX_CHARS = 3500;
+const GOOGLE_TRANSLATE_CONCURRENCY = 4;
+const GOOGLE_TRANSLATE_BUDGET_MS = 8000;
+const GOOGLE_TRANSLATE_SUB_BATCH_SIZE = 5;
+const GOOGLE_TRANSLATE_ENDPOINT = 'https://translate.googleapis.com/translate_a/single';
 const SUBTITLE_FETCH_HEADERS = {
   'User-Agent':
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_4) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/85.0.4183.83 Safari/537.36',
@@ -239,8 +245,9 @@ export class VideoService {
     }
 
     const cachedLang = cached.translationLanguage ?? undefined;
+    const hasCachedTranslations = cached.segments.some((s) => Boolean(s.translation));
 
-    if (cachedLang === translationLanguage) {
+    if (cachedLang === translationLanguage && hasCachedTranslations) {
       return {
         videoId: cached.videoId,
         provider: cached.provider,
@@ -251,7 +258,7 @@ export class VideoService {
       };
     }
 
-    // Legacy cache backfill or different target translation language
+    // Legacy cache backfill, self-healing poisoned empty cache, or different target translation language
     const normalizedCachedSegments = this.normalizeSequentialTimings(
       this.formatSegments(cached.segments),
     );
@@ -261,13 +268,25 @@ export class VideoService {
       translationLanguage,
     );
 
+    let mergedSegments: TranscriptSegment[] | null = null;
     if (translationResult && translationResult.cues.length > 0) {
-      const mergedSegments = this.mergeTranslatedCues(
+      mergedSegments = this.mergeTranslatedCues(
         normalizedCachedSegments,
         translationResult.cues,
         translationResult.isDirectTlang,
       );
+    } else {
+      const googleTranslated = await this.translateSegmentsViaGoogle(
+        normalizedCachedSegments,
+        language,
+        translationLanguage,
+      );
+      if (googleTranslated.some((s) => Boolean(s.translation))) {
+        mergedSegments = googleTranslated;
+      }
+    }
 
+    if (mergedSegments && mergedSegments.some((s) => Boolean(s.translation))) {
       const updated = await this.videoTranscriptModel
         .findOneAndUpdate(
           { provider: 'youtube', videoId, language },
@@ -311,6 +330,9 @@ export class VideoService {
     translationLanguage: string | null,
     data: ParsedTranscriptData,
   ): Promise<TranscriptResponse> {
+    const hasTranslations = data.segments.some((s) => Boolean(s.translation));
+    const persistedTranslationLanguage = hasTranslations ? translationLanguage : null;
+
     const saved = await this.videoTranscriptModel
       .findOneAndUpdate(
         { provider: 'youtube', videoId, language },
@@ -318,7 +340,7 @@ export class VideoService {
           provider: 'youtube',
           videoId,
           language,
-          translationLanguage,
+          translationLanguage: persistedTranslationLanguage,
           videoTitle: data.videoTitle,
           durationSeconds: data.durationSeconds,
           segments: data.segments,
@@ -333,7 +355,9 @@ export class VideoService {
       videoTitle: saved?.videoTitle || data.videoTitle,
       durationSeconds: saved?.durationSeconds ?? data.durationSeconds,
       translationLanguage:
-        saved?.translationLanguage !== undefined ? saved.translationLanguage : translationLanguage,
+        saved?.translationLanguage !== undefined
+          ? saved.translationLanguage
+          : persistedTranslationLanguage,
       segments: this.formatSegments(saved?.segments || data.segments),
     };
   }
@@ -443,13 +467,10 @@ export class VideoService {
       if (!response.ok) return null;
       const pageHtml = await response.text();
 
-      const playerResponseMatch =
-        pageHtml.match(/ytInitialPlayerResponse\s*=\s*({.+?});(?:var\s|let\s|const\s|<\/script>)/s) ||
-        pageHtml.match(/ytInitialPlayerResponse\s*=\s*({.+?});/s);
+      const jsonText = this.extractJsonObjectAfter(pageHtml, 'ytInitialPlayerResponse');
+      if (!jsonText) return null;
 
-      if (!playerResponseMatch) return null;
-
-      const playerResponse = JSON.parse(playerResponseMatch[1]);
+      const playerResponse = JSON.parse(jsonText);
       const captionTracks = playerResponse?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
       if (!captionTracks || !Array.isArray(captionTracks) || captionTracks.length === 0) {
         return null;
@@ -463,6 +484,48 @@ export class VideoService {
     } catch {
       return null;
     }
+  }
+
+  private extractJsonObjectAfter(html: string, marker: string): string | null {
+    const escapedMarker = marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const markerPattern = new RegExp(`${escapedMarker}\\s*=\\s*\\{`);
+    const match = markerPattern.exec(html);
+    if (!match) {
+      return null;
+    }
+
+    const startIndex = match.index + match[0].length - 1;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+
+    for (let i = startIndex; i < html.length; i++) {
+      const ch = html[i];
+
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '{') {
+        depth++;
+      } else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          return html.slice(startIndex, i + 1);
+        }
+      }
+    }
+
+    return null;
   }
 
   private selectPrimaryTrack(captionTracks: CaptionTrack[], language: string): CaptionTrack {
@@ -506,6 +569,12 @@ export class VideoService {
           translationResult.cues,
           translationResult.isDirectTlang,
         );
+      } else {
+        segments = await this.translateSegmentsViaGoogle(
+          primarySegments,
+          language,
+          translationLanguage,
+        );
       }
     }
 
@@ -530,7 +599,16 @@ export class VideoService {
     primaryTrack: CaptionTrack,
     translationLanguage: string,
   ): Promise<TranslationFetchResult | null> {
-    // 1. Try YouTube server-side translated track via &tlang=
+    // 1. Prefer native caption track in translationLanguage (avoids unnecessary &tlang= 429s)
+    const nativeTrack = this.findMatchingTrack(captionTracks, translationLanguage);
+    if (nativeTrack && nativeTrack !== primaryTrack && nativeTrack.baseUrl) {
+      const nativeCues = await this.fetchAndParseSubtitleTrack(nativeTrack.baseUrl);
+      if (nativeCues.length > 0) {
+        return { cues: nativeCues, isDirectTlang: false };
+      }
+    }
+
+    // 2. Fallback: Try YouTube server-side translated track via &tlang=
     if (primaryTrack.baseUrl && primaryTrack.isTranslatable !== false) {
       const translatedUrl = this.buildTranslatedTrackUrl(
         primaryTrack.baseUrl,
@@ -544,16 +622,214 @@ export class VideoService {
       }
     }
 
-    // 2. Fallback: look for a native caption track in translationLanguage
-    const nativeTrack = this.findMatchingTrack(captionTracks, translationLanguage);
-    if (nativeTrack?.baseUrl) {
-      const nativeCues = await this.fetchAndParseSubtitleTrack(nativeTrack.baseUrl);
-      if (nativeCues.length > 0) {
-        return { cues: nativeCues, isDirectTlang: false };
+    return null;
+  }
+
+  private async translateSegmentsViaGoogle(
+    segments: TranscriptSegment[],
+    sourceLanguage: string,
+    targetLanguage: string,
+  ): Promise<TranscriptSegment[]> {
+    const batches: Array<{ indices: number[]; texts: string[] }> = [];
+    let currentIndices: number[] = [];
+    let currentTexts: string[] = [];
+    let currentChars = 0;
+
+    for (let i = 0; i < segments.length; i++) {
+      const cleaned = segments[i].text.replace(/[\r\n]+/g, ' ').trim();
+      if (!cleaned) continue;
+
+      const addedChars = currentTexts.length > 0 ? 1 + cleaned.length : cleaned.length;
+      if (
+        currentTexts.length > 0 &&
+        (currentTexts.length >= GOOGLE_TRANSLATE_BATCH_SIZE ||
+          currentChars + addedChars > GOOGLE_TRANSLATE_MAX_CHARS)
+      ) {
+        batches.push({ indices: currentIndices, texts: currentTexts });
+        currentIndices = [];
+        currentTexts = [];
+        currentChars = 0;
+      }
+
+      currentIndices.push(i);
+      currentTexts.push(cleaned);
+      currentChars += currentTexts.length > 1 ? 1 + cleaned.length : cleaned.length;
+    }
+
+    if (currentTexts.length > 0) {
+      batches.push({ indices: currentIndices, texts: currentTexts });
+    }
+
+    if (batches.length === 0) {
+      return segments;
+    }
+
+    const translations = Array.from<string | null>({ length: segments.length }).fill(null);
+    const sl = sourceLanguage || 'en';
+    const startedAt = Date.now();
+    let rateLimited = false;
+
+    for (let i = 0; i < batches.length; i += GOOGLE_TRANSLATE_CONCURRENCY) {
+      const elapsedMs = Date.now() - startedAt;
+      if (elapsedMs >= GOOGLE_TRANSLATE_BUDGET_MS || rateLimited) {
+        break;
+      }
+
+      const round = batches.slice(i, i + GOOGLE_TRANSLATE_CONCURRENCY);
+      const roundResults = await Promise.all(
+        round.map((batch) =>
+          this.translateBatchWithFallback(batch.texts, sl, targetLanguage, startedAt),
+        ),
+      );
+
+      for (let r = 0; r < round.length; r++) {
+        const batch = round[r];
+        const result = roundResults[r];
+        if (result.rateLimited) {
+          rateLimited = true;
+        }
+        for (let j = 0; j < batch.indices.length; j++) {
+          translations[batch.indices[j]] = result.translations[j] ?? null;
+        }
       }
     }
 
-    return null;
+    return segments.map((seg, idx) =>
+      this.buildSegment(
+        seg.index,
+        seg.startSeconds,
+        seg.endSeconds,
+        seg.text,
+        translations[idx] ?? null,
+      ),
+    );
+  }
+
+  private async translateBatchWithFallback(
+    texts: string[],
+    sourceLanguage: string,
+    targetLanguage: string,
+    startedAt: number,
+  ): Promise<{ translations: Array<string | null>; rateLimited: boolean }> {
+    if (texts.length === 0) {
+      return { translations: [], rateLimited: false };
+    }
+
+    if (texts.length === 1) {
+      const single = await this.fetchGoogleTranslateJoined(
+        texts[0],
+        sourceLanguage,
+        targetLanguage,
+        startedAt,
+      );
+      return { translations: [single.text], rateLimited: single.rateLimited };
+    }
+
+    const joinedQuery = texts.join('\n');
+    const joinedResult = await this.fetchGoogleTranslateJoined(
+      joinedQuery,
+      sourceLanguage,
+      targetLanguage,
+      startedAt,
+    );
+
+    if (joinedResult.rateLimited || !joinedResult.text) {
+      return {
+        translations: Array.from<string | null>({ length: texts.length }).fill(null),
+        rateLimited: joinedResult.rateLimited,
+      };
+    }
+
+    const lines = joinedResult.text
+      .replace(/\r?\n$/, '')
+      .split(/\r?\n/)
+      .map((line) => line.trim());
+
+    if (lines.length === texts.length) {
+      return { translations: lines.map((line) => line || null), rateLimited: false };
+    }
+
+    // Mismatched line count: split into smaller sub-chunks so alignment never drifts
+    const step = texts.length > GOOGLE_TRANSLATE_SUB_BATCH_SIZE ? GOOGLE_TRANSLATE_SUB_BATCH_SIZE : 1;
+    const results: Array<string | null> = [];
+    for (let i = 0; i < texts.length; i += step) {
+      if (Date.now() - startedAt >= GOOGLE_TRANSLATE_BUDGET_MS) {
+        while (results.length < texts.length) {
+          results.push(null);
+        }
+        return { translations: results, rateLimited: false };
+      }
+
+      const subChunk = texts.slice(i, i + step);
+      const subResult = await this.translateBatchWithFallback(
+        subChunk,
+        sourceLanguage,
+        targetLanguage,
+        startedAt,
+      );
+      results.push(...subResult.translations);
+      if (subResult.rateLimited) {
+        while (results.length < texts.length) {
+          results.push(null);
+        }
+        return { translations: results, rateLimited: true };
+      }
+    }
+
+    return { translations: results, rateLimited: false };
+  }
+
+  private async fetchGoogleTranslateJoined(
+    text: string,
+    sourceLanguage: string,
+    targetLanguage: string,
+    startedAt: number,
+  ): Promise<{ text: string | null; rateLimited: boolean }> {
+    const remainingBudgetMs = GOOGLE_TRANSLATE_BUDGET_MS - (Date.now() - startedAt);
+    if (remainingBudgetMs <= 0) {
+      return { text: null, rateLimited: false };
+    }
+
+    try {
+      const body = new URLSearchParams({
+        client: 'gtx',
+        sl: sourceLanguage || 'en',
+        tl: targetLanguage,
+        dt: 't',
+        q: text,
+      });
+
+      const response = await fetch(GOOGLE_TRANSLATE_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        },
+        body: body.toString(),
+        signal: AbortSignal.timeout(Math.max(1, Math.min(FETCH_TIMEOUT_MS, remainingBudgetMs))),
+      });
+
+      if (response.status === 429) {
+        return { text: null, rateLimited: true };
+      }
+
+      if (!response.ok) {
+        return { text: null, rateLimited: false };
+      }
+
+      const json = (await response.json()) as unknown;
+      if (!Array.isArray(json) || !Array.isArray(json[0])) {
+        return { text: null, rateLimited: false };
+      }
+
+      const translated = (json[0] as unknown[])
+        .map((entry) => (Array.isArray(entry) && typeof entry[0] === 'string' ? entry[0] : ''))
+        .join('')
+        .trim();
+
+      return { text: translated || null, rateLimited: false };
+    } catch {
+      return { text: null, rateLimited: false };
+    }
   }
 
   private mergeTranslatedCues(

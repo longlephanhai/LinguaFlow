@@ -559,20 +559,26 @@ describe('VideoService', () => {
       expect(mockVideoTranscriptModel.findOneAndUpdate).toHaveBeenCalledTimes(1);
     });
 
-    it('should return cached transcript without re-fetching when translationLanguage is "vi" even if segment translations are null', async () => {
-      const cachedEnglishOnly = {
+    it('should return cached transcript without re-fetching when translationLanguage is "vi" and translations exist', async () => {
+      const cachedWithTranslations = {
         videoId: 'enCached123',
         provider: 'youtube',
-        videoTitle: 'English Only Cached',
+        videoTitle: 'English Cached With Vi',
         durationSeconds: 50,
         translationLanguage: 'vi',
         segments: [
-          { index: 0, startSeconds: 1.0, endSeconds: 3.0, text: 'No translation available', translation: null },
+          {
+            index: 0,
+            startSeconds: 1.0,
+            endSeconds: 3.0,
+            text: 'Hello there',
+            translation: 'Xin chào bạn',
+          },
         ],
       };
 
       mockVideoTranscriptModel.findOne.mockReturnValue({
-        lean: vi.fn().mockResolvedValue(cachedEnglishOnly),
+        lean: vi.fn().mockResolvedValue(cachedWithTranslations),
       });
 
       const fetchSpy = vi.fn();
@@ -583,12 +589,296 @@ describe('VideoService', () => {
       });
 
       expect(result.translationLanguage).toBe('vi');
-      expect(result.segments[0].translation).toBeNull();
+      expect(result.segments[0].translation).toBe('Xin chào bạn');
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(mockVideoTranscriptModel.findOneAndUpdate).not.toHaveBeenCalled();
     });
 
-    it('should gracefully return primary segments with translation: null when live translation fetch fails or returns empty', async () => {
+    it('should self-heal poisoned cached transcript (translationLanguage: "vi" with all-null translations) via Google Translate fallback', async () => {
+      const poisonedCache = {
+        videoId: 'poisoned123',
+        provider: 'youtube',
+        videoTitle: 'Poisoned Cache Video',
+        durationSeconds: 60,
+        translationLanguage: 'vi',
+        segments: [
+          { index: 0, startSeconds: 1.0, endSeconds: 3.0, text: 'What is your dream job?', translation: null },
+          { index: 1, startSeconds: 3.5, endSeconds: 6.0, text: 'I want to be a teacher.', translation: null },
+        ],
+      };
+
+      mockVideoTranscriptModel.findOne.mockReturnValue({
+        lean: vi.fn().mockResolvedValue(poisonedCache),
+      });
+
+      const innerTubeResponse = {
+        videoDetails: { title: 'Poisoned Cache Video', lengthSeconds: '60' },
+        captions: {
+          playerCaptionsTracklistRenderer: {
+            captionTracks: [
+              {
+                baseUrl: 'https://www.youtube.com/api/timedtext?v=poisoned123&lang=en',
+                languageCode: 'en',
+                isTranslatable: true,
+              },
+            ],
+          },
+        },
+      };
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockImplementation((url: string) => {
+          if (url.includes('youtubei/v1/player')) {
+            return Promise.resolve({
+              ok: true,
+              json: () => Promise.resolve(innerTubeResponse),
+            });
+          }
+          if (url.includes('tlang=vi')) {
+            return Promise.resolve({ ok: false, status: 429, text: () => Promise.resolve('') });
+          }
+          if (url.includes('translate.googleapis.com/translate_a/single')) {
+            return Promise.resolve({
+              ok: true,
+              json: () =>
+                Promise.resolve([
+                  [
+                    ['Công việc mơ ước của bạn là gì?\n', 'What is your dream job?\n'],
+                    ['Tôi muốn trở thành một giáo viên.', 'I want to be a teacher.'],
+                  ],
+                ]),
+            });
+          }
+          return Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve('') });
+        }),
+      );
+
+      mockVideoTranscriptModel.findOneAndUpdate.mockImplementation(
+        (_filter: unknown, update: Record<string, unknown>) => ({
+          lean: vi.fn().mockResolvedValue({ ...poisonedCache, ...update }),
+        }),
+      );
+
+      const result = await service.getTranscript({
+        videoUrl: 'https://www.youtube.com/watch?v=poisoned123',
+      });
+
+      expect(result.translationLanguage).toBe('vi');
+      expect(result.segments).toEqual([
+        {
+          index: 0,
+          startSeconds: 1.0,
+          endSeconds: 3.0,
+          text: 'What is your dream job?',
+          translation: 'Công việc mơ ước của bạn là gì?',
+        },
+        {
+          index: 1,
+          startSeconds: 3.5,
+          endSeconds: 6.0,
+          text: 'I want to be a teacher.',
+          translation: 'Tôi muốn trở thành một giáo viên.',
+        },
+      ]);
+      expect(mockVideoTranscriptModel.findOneAndUpdate).toHaveBeenCalledWith(
+        { provider: 'youtube', videoId: 'poisoned123', language: 'en' },
+        expect.objectContaining({
+          translationLanguage: 'vi',
+        }),
+        { returnDocument: 'after' },
+      );
+    });
+
+    it('should fall back to Google Translate when YouTube tlang=vi returns HTTP 429 and cache translationLanguage: "vi"', async () => {
+      mockVideoTranscriptModel.findOne.mockReturnValue({
+        lean: vi.fn().mockResolvedValue(null),
+      });
+
+      const innerTubeResponse = {
+        videoDetails: { title: "What's your dream job?", lengthSeconds: '180' },
+        captions: {
+          playerCaptionsTracklistRenderer: {
+            captionTracks: [
+              {
+                baseUrl: 'https://www.youtube.com/api/timedtext?v=YAsDeXcYyTg&lang=en',
+                languageCode: 'en',
+                isTranslatable: true,
+              },
+            ],
+          },
+        },
+      };
+
+      const fetchSpy = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url.includes('youtubei/v1/player')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve(innerTubeResponse),
+          });
+        }
+        if (url.includes('tlang=vi')) {
+          return Promise.resolve({ ok: false, status: 429, text: () => Promise.resolve('') });
+        }
+        if (url.includes('timedtext')) {
+          return Promise.resolve({
+            ok: true,
+            text: () =>
+              Promise.resolve(
+                '<transcript><text start="1" dur="2">Hello everyone</text><text start="3.5" dur="2.5">Welcome to BBC Learning English</text></transcript>',
+              ),
+          });
+        }
+        if (url === 'https://translate.googleapis.com/translate_a/single') {
+          expect(init?.method).toBe('POST');
+          return Promise.resolve({
+            ok: true,
+            json: () =>
+              Promise.resolve([
+                [
+                  ['Xin chào mọi người\n', 'Hello everyone\n'],
+                  ['Chào mừng đến với BBC Learning English', 'Welcome to BBC Learning English'],
+                ],
+              ]),
+          });
+        }
+        return Promise.reject(new Error(`Unexpected URL: ${url}`));
+      });
+
+      vi.stubGlobal('fetch', fetchSpy);
+
+      mockVideoTranscriptModel.findOneAndUpdate.mockImplementation(
+        (_filter: unknown, update: Record<string, unknown>) => ({
+          lean: vi.fn().mockResolvedValue(update),
+        }),
+      );
+
+      const result = await service.getTranscript({
+        videoUrl: 'https://www.youtube.com/watch?v=YAsDeXcYyTg',
+      });
+
+      expect(result.translationLanguage).toBe('vi');
+      expect(result.segments).toEqual([
+        {
+          index: 0,
+          startSeconds: 1,
+          endSeconds: 3,
+          text: 'Hello everyone',
+          translation: 'Xin chào mọi người',
+        },
+        {
+          index: 1,
+          startSeconds: 3.5,
+          endSeconds: 6,
+          text: 'Welcome to BBC Learning English',
+          translation: 'Chào mừng đến với BBC Learning English',
+        },
+      ]);
+      expect(mockVideoTranscriptModel.findOneAndUpdate).toHaveBeenCalledWith(
+        { provider: 'youtube', videoId: 'YAsDeXcYyTg', language: 'en' },
+        expect.objectContaining({ translationLanguage: 'vi' }),
+        expect.any(Object),
+      );
+    });
+
+    it('should split Google Translate chunks when batch line count mismatches without drifting cue alignment', async () => {
+      mockVideoTranscriptModel.findOne.mockReturnValue({
+        lean: vi.fn().mockResolvedValue(null),
+      });
+
+      const innerTubeResponse = {
+        videoDetails: { title: 'Line Mismatch Video', lengthSeconds: '90' },
+        captions: {
+          playerCaptionsTracklistRenderer: {
+            captionTracks: [
+              {
+                baseUrl: 'https://www.youtube.com/api/timedtext?v=mismatch123&lang=en',
+                languageCode: 'en',
+                isTranslatable: false,
+              },
+            ],
+          },
+        },
+      };
+
+      const fetchSpy = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url.includes('youtubei/v1/player')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve(innerTubeResponse),
+          });
+        }
+        if (url.includes('timedtext')) {
+          return Promise.resolve({
+            ok: true,
+            text: () =>
+              Promise.resolve(
+                '<transcript><text start="1" dur="2">First line</text><text start="3" dur="2">Second line</text><text start="5" dur="2">Third line</text></transcript>',
+              ),
+          });
+        }
+        if (url === 'https://translate.googleapis.com/translate_a/single') {
+          const params = new URLSearchParams(String(init?.body || ''));
+          const q = params.get('q') || '';
+          if (q.includes('\n')) {
+            // Simulate Google Translate merging two lines into one line (2 lines instead of 3)
+            return Promise.resolve({
+              ok: true,
+              json: () => Promise.resolve([[['Dòng một và hai\nDòng ba', q]]]),
+            });
+          }
+          const map: Record<string, string> = {
+            'First line': 'Dòng đầu tiên',
+            'Second line': 'Dòng thứ hai',
+            'Third line': 'Dòng thứ ba',
+          };
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve([[[map[q] || '', q]]]),
+          });
+        }
+        return Promise.reject(new Error(`Unexpected URL: ${url}`));
+      });
+
+      vi.stubGlobal('fetch', fetchSpy);
+
+      mockVideoTranscriptModel.findOneAndUpdate.mockImplementation(
+        (_filter: unknown, update: Record<string, unknown>) => ({
+          lean: vi.fn().mockResolvedValue(update),
+        }),
+      );
+
+      const result = await service.getTranscript({
+        videoUrl: 'https://www.youtube.com/watch?v=mismatch123',
+      });
+
+      expect(result.translationLanguage).toBe('vi');
+      expect(result.segments).toEqual([
+        {
+          index: 0,
+          startSeconds: 1,
+          endSeconds: 3,
+          text: 'First line',
+          translation: 'Dòng đầu tiên',
+        },
+        {
+          index: 1,
+          startSeconds: 3,
+          endSeconds: 5,
+          text: 'Second line',
+          translation: 'Dòng thứ hai',
+        },
+        {
+          index: 2,
+          startSeconds: 5,
+          endSeconds: 7,
+          text: 'Third line',
+          translation: 'Dòng thứ ba',
+        },
+      ]);
+    });
+
+    it('should persist translationLanguage: null (not "vi") when both YouTube tlang=vi and Google Translate fail', async () => {
       mockVideoTranscriptModel.findOne.mockReturnValue({
         lean: vi.fn().mockResolvedValue(null),
       });
@@ -618,7 +908,10 @@ describe('VideoService', () => {
             });
           }
           if (url.includes('tlang=vi')) {
-            return Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve('') });
+            return Promise.resolve({ ok: false, status: 429, text: () => Promise.resolve('') });
+          }
+          if (url.includes('translate.googleapis.com')) {
+            return Promise.resolve({ ok: false, status: 503 });
           }
           if (url.includes('timedtext')) {
             return Promise.resolve({
@@ -640,10 +933,15 @@ describe('VideoService', () => {
         videoUrl: 'https://www.youtube.com/watch?v=enOnly12345',
       });
 
-      expect(result.translationLanguage).toBe('vi');
+      expect(result.translationLanguage).toBeNull();
       expect(result.segments).toEqual([
         { index: 0, startSeconds: 1, endSeconds: 3, text: 'Keep going', translation: null },
       ]);
+      expect(mockVideoTranscriptModel.findOneAndUpdate).toHaveBeenCalledWith(
+        { provider: 'youtube', videoId: 'enOnly12345', language: 'en' },
+        expect.objectContaining({ translationLanguage: null }),
+        expect.any(Object),
+      );
     });
 
     it('should fallback to native translation track and align differing segment counts by time overlap', async () => {
@@ -1388,6 +1686,224 @@ describe('VideoService', () => {
         { index: 0, startSeconds: 10, endSeconds: 11, text: 'A', translation: 'A-vi' },
         { index: 1, startSeconds: 10, endSeconds: 11, text: 'B', translation: 'B-vi' },
         { index: 2, startSeconds: 11, endSeconds: 15, text: 'C', translation: 'C-vi' },
+      ]);
+    });
+
+    it('should stop Google Translate batches early on HTTP 429 without hammering further rounds', async () => {
+      mockVideoTranscriptModel.findOne.mockReturnValue({
+        lean: vi.fn().mockResolvedValue(null),
+      });
+
+      // 300 cues -> 5 batches of 60 -> Round 1 (batches 0..3) + Round 2 (batch 4)
+      const events = Array.from({ length: 300 }, (_, i) => ({
+        tStartMs: i * 1000,
+        dDurationMs: 900,
+        segs: [{ utf8: `Line ${i}` }],
+      }));
+
+      const innerTubeResponse = {
+        videoDetails: { title: 'Long Video 429', lengthSeconds: '300' },
+        captions: {
+          playerCaptionsTracklistRenderer: {
+            captionTracks: [
+              {
+                baseUrl: 'https://www.youtube.com/api/timedtext?v=gtx429Test1&lang=en',
+                languageCode: 'en',
+                isTranslatable: false,
+              },
+            ],
+          },
+        },
+      };
+
+      let googleCallCount = 0;
+      const fetchSpy = vi.fn().mockImplementation((url: string) => {
+        if (url.includes('youtubei/v1/player')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve(innerTubeResponse),
+          });
+        }
+        if (url.includes('timedtext')) {
+          return Promise.resolve({
+            ok: true,
+            text: () => Promise.resolve(JSON.stringify({ events })),
+          });
+        }
+        if (url === 'https://translate.googleapis.com/translate_a/single') {
+          googleCallCount++;
+          return Promise.resolve({ ok: false, status: 429 });
+        }
+        return Promise.reject(new Error(`Unexpected URL: ${url}`));
+      });
+
+      vi.stubGlobal('fetch', fetchSpy);
+      mockVideoTranscriptModel.findOneAndUpdate.mockImplementation(
+        (_filter: unknown, update: Record<string, unknown>) => ({
+          lean: vi.fn().mockResolvedValue(update),
+        }),
+      );
+
+      const result = await service.getTranscript({
+        videoUrl: 'https://www.youtube.com/watch?v=gtx429Test1',
+      });
+
+      // Only round 1 (concurrency=4) should run; batch 5 (round 2) must not be called
+      expect(googleCallCount).toBe(4);
+      expect(result.translationLanguage).toBeNull();
+      expect(result.segments).toHaveLength(300);
+    });
+
+    it('should stop Google Translate rounds when cumulative time budget is exceeded while preserving leading translations', async () => {
+      mockVideoTranscriptModel.findOne.mockReturnValue({
+        lean: vi.fn().mockResolvedValue(null),
+      });
+
+      // 300 cues -> 5 batches of 60 -> Round 1 translates cues 0..239, Round 2 (240..299) skipped on budget
+      const events = Array.from({ length: 300 }, (_, i) => ({
+        tStartMs: i * 1000,
+        dDurationMs: 900,
+        segs: [{ utf8: `Line ${i}` }],
+      }));
+
+      const innerTubeResponse = {
+        videoDetails: { title: 'Course Video Budget', lengthSeconds: '300' },
+        captions: {
+          playerCaptionsTracklistRenderer: {
+            captionTracks: [
+              {
+                baseUrl: 'https://www.youtube.com/api/timedtext?v=gtxBudget12&lang=en',
+                languageCode: 'en',
+                isTranslatable: false,
+              },
+            ],
+          },
+        },
+      };
+
+      let googleCallCount = 0;
+      const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => {
+        // After round 1 completes (4 Google calls), simulate > 8000ms elapsed
+        return googleCallCount >= 4 ? 10000 : 1000;
+      });
+
+      const fetchSpy = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url.includes('youtubei/v1/player')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve(innerTubeResponse),
+          });
+        }
+        if (url.includes('timedtext')) {
+          return Promise.resolve({
+            ok: true,
+            text: () => Promise.resolve(JSON.stringify({ events })),
+          });
+        }
+        if (url === 'https://translate.googleapis.com/translate_a/single') {
+          googleCallCount++;
+          const params = new URLSearchParams(String(init?.body || ''));
+          const q = params.get('q') || '';
+          const translated = q
+            .split('\n')
+            .map((line) => `VI:${line}`)
+            .join('\n');
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve([[[translated, q]]]),
+          });
+        }
+        return Promise.reject(new Error(`Unexpected URL: ${url}`));
+      });
+
+      vi.stubGlobal('fetch', fetchSpy);
+      mockVideoTranscriptModel.findOneAndUpdate.mockImplementation(
+        (_filter: unknown, update: Record<string, unknown>) => ({
+          lean: vi.fn().mockResolvedValue(update),
+        }),
+      );
+
+      const result = await service.getTranscript({
+        videoUrl: 'https://www.youtube.com/watch?v=gtxBudget12',
+      });
+
+      nowSpy.mockRestore();
+
+      expect(googleCallCount).toBe(4);
+      expect(result.translationLanguage).toBe('vi');
+      expect(result.segments[0].translation).toBe('VI:Line 0');
+      expect(result.segments[239].translation).toBe('VI:Line 239');
+      expect(result.segments[240].translation).toBeNull();
+      expect(result.segments[299].translation).toBeNull();
+    });
+
+    it('should safely parse ytInitialPlayerResponse containing "};" inside string properties', async () => {
+      mockVideoTranscriptModel.findOne.mockReturnValue({
+        lean: vi.fn().mockResolvedValue(null),
+      });
+
+      const playerResponse = {
+        videoDetails: {
+          title: 'Brace Escape Video',
+          lengthSeconds: '60',
+          shortDescription: 'Code snippet: if (ok) { return 1; }; and escaped "\\"};" end',
+        },
+        captions: {
+          playerCaptionsTracklistRenderer: {
+            captionTracks: [
+              {
+                baseUrl: 'https://www.youtube.com/api/timedtext?v=braceSafe12&lang=en',
+                languageCode: 'en',
+                isTranslatable: true,
+              },
+            ],
+          },
+        },
+      };
+
+      const htmlPage = `<html><script>var ytInitialPlayerResponse = ${JSON.stringify(playerResponse)}; var other = { a: 1 };</script></html>`;
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockImplementation((url: string) => {
+          if (url.includes('youtubei/v1/player')) {
+            return Promise.resolve({ ok: false, status: 500 });
+          }
+          if (url.includes('youtube.com/watch')) {
+            return Promise.resolve({
+              ok: true,
+              text: () => Promise.resolve(htmlPage),
+            });
+          }
+          if (url.includes('tlang=vi')) {
+            return Promise.resolve({
+              ok: true,
+              text: () => Promise.resolve('<transcript><text start="1" dur="2">Xin chào</text></transcript>'),
+            });
+          }
+          if (url.includes('timedtext')) {
+            return Promise.resolve({
+              ok: true,
+              text: () => Promise.resolve('<transcript><text start="1" dur="2">Hello</text></transcript>'),
+            });
+          }
+          return Promise.reject(new Error(`Unexpected URL: ${url}`));
+        }),
+      );
+
+      mockVideoTranscriptModel.findOneAndUpdate.mockImplementation(
+        (_filter: unknown, update: Record<string, unknown>) => ({
+          lean: vi.fn().mockResolvedValue(update),
+        }),
+      );
+
+      const result = await service.getTranscript({
+        videoUrl: 'https://www.youtube.com/watch?v=braceSafe12',
+      });
+
+      expect(result.videoTitle).toBe('Brace Escape Video');
+      expect(result.segments).toEqual([
+        { index: 0, startSeconds: 1, endSeconds: 3, text: 'Hello', translation: 'Xin chào' },
       ]);
     });
 
