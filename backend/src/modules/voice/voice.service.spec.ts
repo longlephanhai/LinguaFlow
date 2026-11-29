@@ -245,5 +245,22 @@ describe('VoiceService', () => {
       expect(result.success).toBe(true);
     });
   });
+
+  describe('ObjectId validation', () => {
+    it('throws NotFoundException for malformed IDs in handleTurn, endSession, getSessionById, and deleteSession', async () => {
+      await expect(
+        service.handleTurn(userId, { sessionId: 'bad-id', userTranscript: 'hi' }),
+      ).rejects.toThrow(NotFoundException);
+      await expect(service.endSession(userId, { sessionId: 'bad-id' })).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(service.getSessionById('bad-id', userId)).rejects.toThrow(NotFoundException);
+      await expect(service.getSessionById(sessionId, 'bad-user')).rejects.toThrow(NotFoundException);
+      await expect(service.deleteSession('bad-id', userId)).rejects.toThrow(NotFoundException);
+
+      expect(mockVoiceSessionModel.findOne).not.toHaveBeenCalled();
+      expect(mockVoiceSessionModel.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+  });
 });
 

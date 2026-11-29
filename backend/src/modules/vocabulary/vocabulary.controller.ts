@@ -9,7 +9,12 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+import {
+  UserThrottlerGuard,
+  createUserThrottleOptions,
+} from '../../core/guards/user-throttler.guard.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { VocabularyService } from './vocabulary.service.js';
 import { SaveOccurrenceDto } from './dto/save-occurrence.dto.js';
@@ -23,6 +28,8 @@ export class VocabularyController {
   constructor(private readonly vocabularyService: VocabularyService) {}
 
   @Post('lookup')
+  @UseGuards(UserThrottlerGuard)
+  @Throttle(createUserThrottleOptions('THROTTLE_LOOKUP_LIMIT', 100))
   async lookup(@Body() dto: LookupVocabularyDto) {
     return this.vocabularyService.lookup(dto);
   }

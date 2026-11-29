@@ -296,5 +296,21 @@ describe('ReaderService', () => {
       expect(mockDoc.discoveredVocabulary[0].isSaved).toBe(true);
     });
   });
+
+  describe('ObjectId validation', () => {
+    it('throws NotFoundException for malformed IDs in getArticleById, deleteArticle, and batchSaveVocabulary', async () => {
+      await expect(service.getArticleById('invalid-id', userId)).rejects.toThrow(NotFoundException);
+      await expect(service.getArticleById(articleId, 'invalid-user')).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(service.deleteArticle('invalid-id', userId)).rejects.toThrow(NotFoundException);
+      await expect(
+        service.batchSaveVocabulary({ articleId: 'invalid-id', items: [] }, userId),
+      ).rejects.toThrow(NotFoundException);
+
+      expect(mockDocumentModel.findOne).not.toHaveBeenCalled();
+      expect(mockDocumentModel.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+  });
 });
 

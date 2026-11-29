@@ -9,11 +9,13 @@ import { UsersService } from '../src/modules/users/users.service.js';
 import { TransformInterceptor } from '../src/core/interceptors/transform.interceptor.js';
 import { AllExceptionsFilter } from '../src/core/filters/all-exceptions.filter.js';
 import { JwtService } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
 
 describe('AuthController (e2e)', () => {
   let app: INestApplication;
   let mockUsersService: any;
   let jwtService: JwtService;
+  let configService: ConfigService;
 
   beforeEach(async () => {
     mockUsersService = {
@@ -43,6 +45,7 @@ describe('AuthController (e2e)', () => {
     );
     await app.init();
     jwtService = moduleFixture.get<JwtService>(JwtService);
+    configService = moduleFixture.get<ConfigService>(ConfigService);
   });
 
   afterEach(async () => {
@@ -148,7 +151,7 @@ describe('AuthController (e2e)', () => {
 
       const token = jwtService.sign(
         { sub: 'user-e2e-me', email: 'me@example.com' },
-        { secret: 'linguaflow-super-secret-jwt-key' },
+        { secret: configService.get<string>('JWT_SECRET') },
       );
 
       const res = await request(app.getHttpServer())

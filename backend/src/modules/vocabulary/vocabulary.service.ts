@@ -140,7 +140,10 @@ export class VocabularyService {
     };
 
     if (query.search?.trim()) {
-      filter.lemma = { $regex: query.search.trim(), $options: 'i' };
+      const escapedSearch = query.search
+        .trim()
+        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      filter.lemma = { $regex: escapedSearch, $options: 'i' };
     }
 
     const [total, items] = await Promise.all([
@@ -187,6 +190,9 @@ export class VocabularyService {
   }
 
   async findOccurrences(userId: string, itemId: string) {
+    if (!Types.ObjectId.isValid(userId) || !Types.ObjectId.isValid(itemId)) {
+      throw new NotFoundException('Vocabulary item not found');
+    }
     const userObjectId = new Types.ObjectId(userId);
     const itemObjectId = new Types.ObjectId(itemId);
 
@@ -232,6 +238,9 @@ export class VocabularyService {
   }
 
   async updateOccurrence(userId: string, occurrenceId: string, dto: UpdateOccurrenceDto) {
+    if (!Types.ObjectId.isValid(userId) || !Types.ObjectId.isValid(occurrenceId)) {
+      throw new NotFoundException('Occurrence not found');
+    }
     const userObjectId = new Types.ObjectId(userId);
     const occObjectId = new Types.ObjectId(occurrenceId);
 
@@ -266,6 +275,9 @@ export class VocabularyService {
   }
 
   async deleteOccurrence(userId: string, occurrenceId: string) {
+    if (!Types.ObjectId.isValid(userId) || !Types.ObjectId.isValid(occurrenceId)) {
+      throw new NotFoundException('Occurrence not found');
+    }
     const userObjectId = new Types.ObjectId(userId);
     const occObjectId = new Types.ObjectId(occurrenceId);
 
@@ -283,6 +295,9 @@ export class VocabularyService {
   }
 
   async deleteVocabularyItem(userId: string, itemId: string) {
+    if (!Types.ObjectId.isValid(userId) || !Types.ObjectId.isValid(itemId)) {
+      throw new NotFoundException('Vocabulary item not found');
+    }
     const userObjectId = new Types.ObjectId(userId);
     const itemObjectId = new Types.ObjectId(itemId);
 

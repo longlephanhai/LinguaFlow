@@ -288,3 +288,116 @@ describe('GeminiProvider.evaluateSpeech', () => {
     expect(mockGenerateContent).toHaveBeenCalledTimes(5);
   });
 });
+
+describe('GeminiProvider Phase 3 timeouts & regex escaping', () => {
+  const createConfigService = (apiKey: string | null = 'test-api-key') =>
+    ({
+      get: vi.fn((key: string) => {
+        if (key === 'GEMINI_API_KEY') return apiKey ?? undefined;
+        if (key === 'GEMINI_MODEL') return 'gemini-flash-lite-latest';
+        return undefined;
+      }),
+    }) as any;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('escapes regex metacharacters and skips empty lemmas in scenarioTurn AI path', async () => {
+    const provider = new GeminiProvider(createConfigService());
+    mockGenerateContent.mockResolvedValue({
+      text: JSON.stringify({
+        assistantText: 'Nice!',
+        vietnameseTranslation: 'Tuyệt!',
+        detectedTargetWords: [],
+        phrasingFeedback: null,
+        quickReplies: ['Thanks!'],
+      }),
+    });
+
+    const result = await provider.scenarioTurn({
+      scenarioPreset: 'casual_chat',
+      topic: 'Coding',
+      targetVocabulary: [
+        { id: '1', lemma: 'c++', meaning: 'a programming language' },
+        { id: '2', lemma: '(up)', meaning: 'upward' },
+        { id: '3', lemma: '   ', meaning: 'empty' },
+      ],
+      usedVocabulary: [],
+      history: [],
+      userTranscript: 'I write c++ and look (up) documentation.',
+    });
+
+    expect(result.assistantText).toBe('Nice!');
+    expect(result.detectedTargetWords).toEqual(['c++', '(up)']);
+  });
+
+  it('escapes regex metacharacters and skips empty lemmas in scenarioTurn fallback path', async () => {
+    const provider = new GeminiProvider(createConfigService(null));
+
+    const result = await provider.scenarioTurn({
+      scenarioPreset: 'casual_chat',
+      topic: 'Coding',
+      targetVocabulary: [
+        { id: '1', lemma: 'c++', meaning: 'a programming language' },
+        { id: '2', lemma: '(up)', meaning: 'upward' },
+        { id: '3', lemma: '', meaning: 'empty' },
+      ],
+      usedVocabulary: [],
+      history: [],
+      userTranscript: 'I write c++ and look (up) documentation.',
+    });
+
+    expect(mockGenerateContent).not.toHaveBeenCalled();
+    expect(result.detectedTargetWords).toEqual(['c++', '(up)']);
+  });
+
+  it('falls back gracefully when Phase 3 Gemini calls exceed the 8000ms timeout', async () => {
+    vi.useFakeTimers();
+    const provider = new GeminiProvider(createConfigService());
+    vi.spyOn((provider as any).logger, 'warn').mockImplementation(() => {});
+    mockGenerateContent.mockImplementation(() => new Promise(() => {}));
+
+    const extractPromise = provider.extractVocabularyFromText(
+      'Ubiquitous computing transforms everyday architecture seamlessly across industries.',
+      3,
+    );
+    await vi.advanceTimersByTimeAsync(8000);
+    const extracted = await extractPromise;
+    expect(extracted.length).toBeGreaterThan(0);
+
+    const greetingPromise = provider.generateScenarioGreeting('coffee_shop', 'Cafe', [], 'a1_a2');
+    await vi.advanceTimersByTimeAsync(8000);
+    const greeting = await greetingPromise;
+    expect(greeting.greeting).toContain('coffee shop');
+
+    const turnPromise = provider.scenarioTurn({
+      scenarioPreset: 'coffee_shop',
+      topic: 'Cafe',
+      targetVocabulary: [{ id: '1', lemma: 'decaf', meaning: 'no caffeine' }],
+      usedVocabulary: [],
+      history: [],
+      userTranscript: 'I want decaf please.',
+    });
+    await vi.advanceTimersByTimeAsync(8000);
+    const turn = await turnPromise;
+    expect(turn.detectedTargetWords).toEqual(['decaf']);
+    expect(turn.assistantText).toBeTruthy();
+
+    const summaryPromise = provider.evaluateScenarioSession({
+      scenarioPreset: 'coffee_shop',
+      topic: 'Cafe',
+      dialogueHistory: [{ role: 'user', text: 'I want decaf coffee please.' }],
+      targetVocabulary: [{ id: '1', lemma: 'decaf', meaning: 'no caffeine' }],
+      usedVocabulary: ['decaf'],
+      durationSeconds: 60,
+    });
+    await vi.advanceTimersByTimeAsync(8000);
+    const summary = await summaryPromise;
+    expect(summary.dialogueSummary).toBeTruthy();
+    expect(summary.conversationFluencyScore).toBeGreaterThanOrEqual(70);
+
+    vi.useRealTimers();
+  });
+});

@@ -37,6 +37,45 @@ export class GeminiProvider implements AIProvider {
     return null;
   }
 
+  private async withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(`${label} timed out after ${ms}ms`));
+      }, ms);
+    });
+    try {
+      return await Promise.race([promise, timeoutPromise]);
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  private escapeRegex(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  private detectTargetLemmas(
+    targetVocabulary: ScenarioTargetWord[],
+    userTranscript: string,
+  ): string[] {
+    const detected: string[] = [];
+    for (const item of targetVocabulary) {
+      const trimmed = item.lemma.trim();
+      if (!trimmed) continue;
+      const escaped = this.escapeRegex(trimmed);
+      const prefix = /^\w/.test(trimmed) ? '\\b' : '(?<!\\w)';
+      const suffix = /\w$/.test(trimmed) ? '\\b' : '(?!\\w)';
+      const regex = new RegExp(`${prefix}${escaped}${suffix}`, 'i');
+      if (regex.test(userTranscript)) {
+        detected.push(trimmed.toLowerCase());
+      }
+    }
+    return detected;
+  }
+
   async explainInContext(selectedText: string, contextText: string): Promise<ExplainInContextResult> {
     const client = this.client || this.initClient();
     if (!client) {
@@ -726,14 +765,18 @@ ${truncated}
 `.trim();
 
     try {
-      const response = await client.models.generateContent({
-        model: this.primaryModel,
-        contents: prompt,
-        config: {
-          temperature: 0.3,
-          responseMimeType: 'application/json',
-        },
-      });
+      const response = await this.withTimeout(
+        client.models.generateContent({
+          model: this.primaryModel,
+          contents: prompt,
+          config: {
+            temperature: 0.3,
+            responseMimeType: 'application/json',
+          },
+        }),
+        8000,
+        'extractVocabularyFromText',
+      );
 
       const responseText = response.text?.trim() || '[]';
       const parsed = JSON.parse(responseText);
@@ -833,14 +876,18 @@ Respond ONLY with valid JSON:
 `.trim();
 
     try {
-      const response = await client.models.generateContent({
-        model: this.primaryModel,
-        contents: prompt,
-        config: {
-          temperature: 0.6,
-          responseMimeType: 'application/json',
-        },
-      });
+      const response = await this.withTimeout(
+        client.models.generateContent({
+          model: this.primaryModel,
+          contents: prompt,
+          config: {
+            temperature: 0.6,
+            responseMimeType: 'application/json',
+          },
+        }),
+        8000,
+        'generateScenarioGreeting',
+      );
 
       const responseText = response.text?.trim() || '{}';
       const parsed = JSON.parse(responseText);
@@ -1014,25 +1061,24 @@ Respond ONLY with valid JSON:
 `.trim();
 
     try {
-      const response = await client.models.generateContent({
-        model: this.primaryModel,
-        contents: prompt,
-        config: {
-          temperature: 0.6,
-          responseMimeType: 'application/json',
-        },
-      });
+      const response = await this.withTimeout(
+        client.models.generateContent({
+          model: this.primaryModel,
+          contents: prompt,
+          config: {
+            temperature: 0.6,
+            responseMimeType: 'application/json',
+          },
+        }),
+        8000,
+        'scenarioTurn',
+      );
 
       const responseText = response.text?.trim() || '{}';
       const parsed = JSON.parse(responseText);
 
       // Local lemma check safeguard
-      const localDetected = targetVocabulary
-        .filter((tv) => {
-          const regex = new RegExp(`\\b${tv.lemma}\\b`, 'i');
-          return regex.test(userTranscript);
-        })
-        .map((tv) => tv.lemma.toLowerCase());
+      const localDetected = this.detectTargetLemmas(targetVocabulary, userTranscript);
 
       const combinedDetected = Array.from(
         new Set([...(Array.isArray(parsed.detectedTargetWords) ? parsed.detectedTargetWords.map(String) : []), ...localDetected]),
@@ -1057,13 +1103,7 @@ Respond ONLY with valid JSON:
     userTranscript: string,
     level: string = 'a1_a2',
   ): ScenarioTurnResult {
-    const detected: string[] = [];
-    for (const item of targetVocabulary) {
-      const regex = new RegExp(`\\b${item.lemma}\\b`, 'i');
-      if (regex.test(userTranscript)) {
-        detected.push(item.lemma.toLowerCase());
-      }
-    }
+    const detected = this.detectTargetLemmas(targetVocabulary, userTranscript);
 
     const isBeginner = level === 'a1_a2';
     return isBeginner
@@ -1136,14 +1176,18 @@ Respond ONLY with valid JSON:
 `.trim();
 
     try {
-      const response = await client.models.generateContent({
-        model: this.primaryModel,
-        contents: prompt,
-        config: {
-          temperature: 0.4,
-          responseMimeType: 'application/json',
-        },
-      });
+      const response = await this.withTimeout(
+        client.models.generateContent({
+          model: this.primaryModel,
+          contents: prompt,
+          config: {
+            temperature: 0.4,
+            responseMimeType: 'application/json',
+          },
+        }),
+        8000,
+        'evaluateScenarioSession',
+      );
 
       const responseText = response.text?.trim() || '{}';
       const parsed = JSON.parse(responseText);

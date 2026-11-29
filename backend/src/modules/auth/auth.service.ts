@@ -73,10 +73,11 @@ export class AuthService {
   }
 
   async refresh(refreshToken: string) {
+    const refreshSecret = this.getJwtRefreshSecret();
     let payload: { sub: string; email: string };
     try {
       payload = this.jwtService.verify(refreshToken, {
-        secret: this.configService.get<string>('JWT_REFRESH_SECRET') || 'linguaflow-super-secret-jwt-refresh-key',
+        secret: refreshSecret,
       });
     } catch {
       throw new UnauthorizedException('Invalid or expired refresh token');
@@ -95,7 +96,7 @@ export class AuthService {
     const accessToken = this.jwtService.sign(
       { sub: user._id.toString(), email: user.email },
       {
-        secret: this.configService.get<string>('JWT_SECRET') || 'linguaflow-super-secret-jwt-key',
+        secret: this.getJwtSecret(),
         expiresIn: (this.configService.get<string>('JWT_EXPIRATION') || '15m') as any,
       },
     );
@@ -123,16 +124,32 @@ export class AuthService {
     };
   }
 
+  private getJwtSecret(): string {
+    const secret = this.configService.get<string>('JWT_SECRET');
+    if (!secret) {
+      throw new Error('JWT_SECRET is not configured');
+    }
+    return secret;
+  }
+
+  private getJwtRefreshSecret(): string {
+    const secret = this.configService.get<string>('JWT_REFRESH_SECRET');
+    if (!secret) {
+      throw new Error('JWT_REFRESH_SECRET is not configured');
+    }
+    return secret;
+  }
+
   private async generateTokens(userId: string, email: string) {
     const payload = { sub: userId, email };
 
     const accessToken = this.jwtService.sign(payload, {
-      secret: this.configService.get<string>('JWT_SECRET') || 'linguaflow-super-secret-jwt-key',
+      secret: this.getJwtSecret(),
       expiresIn: (this.configService.get<string>('JWT_EXPIRATION') || '15m') as any,
     });
 
     const refreshToken = this.jwtService.sign(payload, {
-      secret: this.configService.get<string>('JWT_REFRESH_SECRET') || 'linguaflow-super-secret-jwt-refresh-key',
+      secret: this.getJwtRefreshSecret(),
       expiresIn: (this.configService.get<string>('JWT_REFRESH_EXPIRATION') || '7d') as any,
     });
 

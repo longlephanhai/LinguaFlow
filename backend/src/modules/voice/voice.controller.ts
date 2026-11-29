@@ -8,7 +8,12 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+import {
+  UserThrottlerGuard,
+  createUserThrottleOptions,
+} from '../../core/guards/user-throttler.guard.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { VoiceService } from './voice.service.js';
 import { StartVoiceSessionDto } from './dto/start-voice-session.dto.js';
@@ -22,12 +27,16 @@ export class VoiceController {
   constructor(private readonly voiceService: VoiceService) {}
 
   @Post('start')
+  @UseGuards(UserThrottlerGuard)
+  @Throttle(createUserThrottleOptions('THROTTLE_VOICE_START_LIMIT', 30))
   async startSession(@Body() dto: StartVoiceSessionDto, @CurrentUser() user: any) {
     const userId = user.userId || user.id || user._id;
     return this.voiceService.startSession(userId, dto);
   }
 
   @Post('turn')
+  @UseGuards(UserThrottlerGuard)
+  @Throttle(createUserThrottleOptions('THROTTLE_VOICE_TURN_LIMIT', 100))
   async handleTurn(@Body() dto: VoiceTurnDto, @CurrentUser() user: any) {
     const userId = user.userId || user.id || user._id;
     return this.voiceService.handleTurn(userId, dto);

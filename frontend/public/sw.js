@@ -1,5 +1,5 @@
 // LinguaFlow Service Worker - Offline-First App Shell & Asset Caching
-const CACHE_NAME = 'linguaflow-app-v1';
+const CACHE_NAME = 'linguaflow-app-v2';
 
 const PRECACHE_ASSETS = [
   '/',
@@ -9,6 +9,23 @@ const PRECACHE_ASSETS = [
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/icon.svg',
+];
+
+const API_PREFIXES = [
+  '/auth',
+  '/users',
+  '/vocabulary',
+  '/review',
+  '/quiz',
+  '/chat',
+  '/writing',
+  '/dashboard',
+  '/video',
+  '/dictation',
+  '/shadowing',
+  '/reader',
+  '/voice',
+  '/spatial',
 ];
 
 self.addEventListener('install', (event) => {
@@ -40,8 +57,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never intercept API requests (handled at application layer with IndexedDB sync)
-  if (url.pathname.startsWith('/api/')) {
+  // Requests with an Authorization header must never be intercepted or cached
+  if (request.headers.has('authorization')) {
     return;
   }
 
@@ -50,8 +67,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  const acceptHeader = request.headers.get('accept') || '';
+  const isNavigation =
+    request.mode === 'navigate' || acceptHeader.includes('text/html');
+
+  // Non-navigation JSON/API requests bypass the Service Worker directly
+  const isApiPath =
+    url.pathname.startsWith('/api/') ||
+    API_PREFIXES.some(
+      (prefix) =>
+        url.pathname === prefix || url.pathname.startsWith(`${prefix}/`),
+    );
+
+  if (!isNavigation && (isApiPath || acceptHeader.includes('application/json'))) {
+    return;
+  }
+
   // Navigation requests (HTML documents): Network-first with cached index.html fallback
-  if (request.mode === 'navigate' || request.headers.get('accept')?.includes('text/html')) {
+  if (isNavigation) {
     event.respondWith(
       fetch(request)
         .then((response) => {

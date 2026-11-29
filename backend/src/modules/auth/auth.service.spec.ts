@@ -225,4 +225,75 @@ describe('AuthService', () => {
       await expect(service.getMe('user-999')).rejects.toThrow(NotFoundException);
     });
   });
+
+  describe('JWT secret configuration', () => {
+    it('should throw Error when JWT_SECRET is missing during login', async () => {
+      mockConfigService.get.mockImplementation((key: string) => {
+        if (key === 'JWT_REFRESH_SECRET') return 'test-refresh-secret';
+        return undefined;
+      });
+      mockUsersService.findByEmail.mockResolvedValue({
+        _id: 'user-123',
+        email: 'test@example.com',
+        passwordHash: 'hashed_password',
+      });
+      vi.spyOn(bcrypt, 'compare').mockImplementation(async () => true as any);
+
+      await expect(
+        service.login({
+          email: 'test@example.com',
+          password: 'password123',
+        }),
+      ).rejects.toThrow('JWT_SECRET is not configured');
+    });
+
+    it('should throw Error when JWT_REFRESH_SECRET is missing during login', async () => {
+      mockConfigService.get.mockImplementation((key: string) => {
+        if (key === 'JWT_SECRET') return 'test-jwt-secret';
+        return undefined;
+      });
+      mockUsersService.findByEmail.mockResolvedValue({
+        _id: 'user-123',
+        email: 'test@example.com',
+        passwordHash: 'hashed_password',
+      });
+      vi.spyOn(bcrypt, 'compare').mockImplementation(async () => true as any);
+
+      await expect(
+        service.login({
+          email: 'test@example.com',
+          password: 'password123',
+        }),
+      ).rejects.toThrow('JWT_REFRESH_SECRET is not configured');
+    });
+
+    it('should throw Error when JWT_REFRESH_SECRET is missing during refresh', async () => {
+      mockConfigService.get.mockImplementation((key: string) => {
+        if (key === 'JWT_SECRET') return 'test-jwt-secret';
+        return undefined;
+      });
+
+      await expect(service.refresh('some-token')).rejects.toThrow(
+        'JWT_REFRESH_SECRET is not configured',
+      );
+    });
+
+    it('should throw Error when JWT_SECRET is missing during refresh', async () => {
+      mockConfigService.get.mockImplementation((key: string) => {
+        if (key === 'JWT_REFRESH_SECRET') return 'test-refresh-secret';
+        return undefined;
+      });
+      mockJwtService.verify.mockReturnValue({ sub: 'user-123', email: 'test@example.com' });
+      mockUsersService.findById.mockResolvedValue({
+        _id: 'user-123',
+        email: 'test@example.com',
+        refreshTokenHash: 'hashed_refresh',
+      });
+      vi.spyOn(bcrypt, 'compare').mockImplementation(async () => true as any);
+
+      await expect(service.refresh('valid-refresh-token')).rejects.toThrow(
+        'JWT_SECRET is not configured',
+      );
+    });
+  });
 });

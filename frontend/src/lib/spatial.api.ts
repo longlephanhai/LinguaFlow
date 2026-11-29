@@ -5,9 +5,11 @@ import { SPATIAL_SCENARIOS } from '../data/spatial-scenarios.data';
 export const spatialApi = {
   getScenarios: async (): Promise<SpatialScenario[]> => {
     try {
-      const response = await api.get<{ data: { scenarios: SpatialScenario[] } }>('/spatial/scenarios');
-      if (response.data?.data?.scenarios?.length > 0) {
-        return response.data.data.scenarios;
+      const response = (await api.get<{ scenarios: SpatialScenario[] }>(
+        '/spatial/scenarios',
+      )) as unknown as { scenarios: SpatialScenario[] } | undefined;
+      if (Array.isArray(response?.scenarios) && response.scenarios.length > 0) {
+        return response.scenarios;
       }
       return SPATIAL_SCENARIOS;
     } catch {
@@ -18,9 +20,11 @@ export const spatialApi = {
 
   getScenarioById: async (id: string): Promise<SpatialScenario | undefined> => {
     try {
-      const response = await api.get<{ data: SpatialScenario }>(`/spatial/scenarios/${id}`);
-      if (response.data?.data) {
-        return response.data.data;
+      const response = (await api.get<SpatialScenario>(
+        `/spatial/scenarios/${id}`,
+      )) as unknown as SpatialScenario | undefined;
+      if (response && response.id) {
+        return response;
       }
     } catch {
       // Fallback to static catalog

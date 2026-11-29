@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { MongooseModule } from '@nestjs/mongoose';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { UsersModule } from './modules/users/users.module.js';
@@ -30,6 +31,21 @@ import { SpatialModule } from './modules/spatial/spatial.module.js';
         uri: configService.get<string>('MONGODB_URI'),
       }),
       inject: [ConfigService],
+    }),
+    ThrottlerModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => {
+        const ttl = Number(configService.get<string>('THROTTLE_TTL_MS'));
+        const limit = Number(configService.get<string>('THROTTLE_LIMIT'));
+        return [
+          {
+            name: 'default',
+            ttl: Number.isFinite(ttl) && ttl > 0 ? ttl : 86_400_000,
+            limit: Number.isFinite(limit) && limit > 0 ? limit : 100,
+          },
+        ];
+      },
     }),
     UsersModule,
     AuthModule,

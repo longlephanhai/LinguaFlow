@@ -7,7 +7,12 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+import {
+  UserThrottlerGuard,
+  createUserThrottleOptions,
+} from '../../core/guards/user-throttler.guard.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { QuizService } from './quiz.service.js';
 import { GenerateQuizDto } from './dto/generate-quiz.dto.js';
@@ -20,6 +25,8 @@ export class QuizController {
   constructor(private readonly quizService: QuizService) {}
 
   @Post('generate')
+  @UseGuards(UserThrottlerGuard)
+  @Throttle(createUserThrottleOptions('THROTTLE_QUIZ_LIMIT', 10))
   async generate(@Body() dto: GenerateQuizDto, @CurrentUser() user: any) {
     const userId = user.userId || user.id || user.sub;
     return this.quizService.generate(userId, dto);

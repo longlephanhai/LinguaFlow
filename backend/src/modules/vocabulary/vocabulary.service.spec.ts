@@ -228,6 +228,27 @@ describe('VocabularyService', () => {
         }),
       );
     });
+
+    it('should escape regex special characters in search query', async () => {
+      mockVocabItemModel.countDocuments.mockResolvedValue(0);
+      mockVocabItemModel.find.mockReturnValue({
+        sort: vi.fn().mockReturnThis(),
+        skip: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockResolvedValue([]),
+      });
+
+      await service.findAll(mockUserId, { page: 1, limit: 10, search: 'c++ (test).*[a]' });
+
+      expect(mockVocabItemModel.countDocuments).toHaveBeenCalledWith(
+        expect.objectContaining({
+          lemma: {
+            $regex: 'c\\+\\+ \\(test\\)\\.\\*\\[a\\]',
+            $options: 'i',
+          },
+        }),
+      );
+    });
   });
 
   describe('findOccurrences', () => {
@@ -308,6 +329,27 @@ describe('VocabularyService', () => {
       await expect(
         service.deleteVocabularyItem(mockUserId, mockItemId),
       ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('ObjectId validation', () => {
+    it('should throw NotFoundException for malformed itemId or userId without querying DB', async () => {
+      await expect(service.findOccurrences(mockUserId, 'bad-id')).rejects.toThrow(NotFoundException);
+      await expect(service.findOccurrences('bad-user', mockItemId)).rejects.toThrow(NotFoundException);
+      await expect(
+        service.updateOccurrence(mockUserId, 'bad-occ-id', { sentence: 'updated' }),
+      ).rejects.toThrow(NotFoundException);
+      await expect(service.deleteOccurrence(mockUserId, 'bad-occ-id')).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(service.deleteVocabularyItem(mockUserId, 'bad-item-id')).rejects.toThrow(
+        NotFoundException,
+      );
+
+      expect(mockVocabItemModel.findOne).not.toHaveBeenCalled();
+      expect(mockOccurrenceModel.findOne).not.toHaveBeenCalled();
+      expect(mockOccurrenceModel.findOneAndUpdate).not.toHaveBeenCalled();
+      expect(mockVocabItemModel.findOneAndUpdate).not.toHaveBeenCalled();
     });
   });
 });

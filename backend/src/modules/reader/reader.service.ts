@@ -122,8 +122,15 @@ export class ReaderService {
   }
 
   async getArticleById(id: string, userId: string) {
+    if (!Types.ObjectId.isValid(id) || !Types.ObjectId.isValid(userId)) {
+      throw new NotFoundException({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Article not found or access denied.' },
+      });
+    }
+
     const doc = await this.documentModel.findOne({
-      _id: id,
+      _id: new Types.ObjectId(id),
       userId: new Types.ObjectId(userId),
       isDeleted: false,
     });
@@ -151,9 +158,16 @@ export class ReaderService {
   }
 
   async deleteArticle(id: string, userId: string) {
+    if (!Types.ObjectId.isValid(id) || !Types.ObjectId.isValid(userId)) {
+      throw new NotFoundException({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Article not found or access denied.' },
+      });
+    }
+
     const doc = await this.documentModel.findOneAndUpdate(
       {
-        _id: id,
+        _id: new Types.ObjectId(id),
         userId: new Types.ObjectId(userId),
         isDeleted: false,
       },
@@ -175,8 +189,15 @@ export class ReaderService {
   }
 
   async batchSaveVocabulary(dto: BatchSaveReaderDto, userId: string) {
+    if (!Types.ObjectId.isValid(dto.articleId) || !Types.ObjectId.isValid(userId)) {
+      throw new NotFoundException({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Article not found.' },
+      });
+    }
+
     const doc = await this.documentModel.findOne({
-      _id: dto.articleId,
+      _id: new Types.ObjectId(dto.articleId),
       userId: new Types.ObjectId(userId),
       isDeleted: false,
     });

@@ -52,6 +52,9 @@ linguaflow/
 │           ├── video/       # P2: VideoModule (YouTube transcript fetcher & parser)
 │           ├── dictation/   # P2: DictationModule (listening typing sessions)
 │           ├── shadowing/   # P2: ShadowingModule (voice recording & speech scoring)
+│           ├── reader/      # P3: ReaderModule (article parser & vocabulary discovery)
+│           ├── voice/       # P3: VoiceModule (scenario conversation & speaking practice)
+│           ├── spatial/     # P3: SpatialModule (3D spatial preposition scenarios)
 │           └── ai/          # AiModule — Gemini wrapper, provider-agnostic
 ├── frontend/            # React + Vite — standalone Node project
 │   ├── package.json
@@ -111,11 +114,16 @@ linguaflow/
 ## 7. Caching & Rate-Limiting (cost control)
 
 - **Lookup cache:** hash `(selectedText + contextText)` → cache Gemini response for repeated lookups of the same occurrence (e.g., MongoDB collection `aiCache` with TTL index, 7 days). Avoids paying Gemini twice for the same sentence.
-- **Rate limiting:** NestJS `@nestjs/throttler` per-user limits on cost-heavy endpoints:
-  - `/vocabulary/lookup`: e.g., 100/day
-  - `/quiz/generate`: e.g., 10/day
-  - `/chat/message`: e.g., 50/day
-- Exact numbers are configurable via env vars — tune after observing real Gemini cost.
+- **Rate limiting:** NestJS `@nestjs/throttler` (`ThrottlerModule` + `UserThrottlerGuard` tracking per `req.user.userId` after `JwtAuthGuard`) enforces per-user limits on AI-heavy endpoints:
+  - `/vocabulary/lookup`: 100/day (`THROTTLE_LOOKUP_LIMIT`)
+  - `/quiz/generate`: 10/day (`THROTTLE_QUIZ_LIMIT`)
+  - `/chat/message`: 50/day (`THROTTLE_CHAT_LIMIT`)
+  - `/writing/review`: 30/day (`THROTTLE_WRITING_LIMIT`)
+  - `/shadowing/evaluate`: 50/day (`THROTTLE_SHADOWING_LIMIT`)
+  - `/reader/parse`: 30/day (`THROTTLE_READER_LIMIT`)
+  - `/voice/start`: 30/day (`THROTTLE_VOICE_START_LIMIT`)
+  - `/voice/turn`: 100/day (`THROTTLE_VOICE_TURN_LIMIT`)
+- Exact numbers and TTL (`THROTTLE_TTL_MS`, default `86400000` ms) are configurable via env vars — tune after observing real Gemini cost. Exceeding a limit returns HTTP `429` mapped to `RATE_LIMITED`.
 
 ## 8. Extension Privacy Boundary (enforced at architecture level)
 

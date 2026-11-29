@@ -281,16 +281,26 @@ Response: `{ "overallScore": 82, "transcribedText": "...", "wordsEvaluation": [{
 ## Scenario Conversation & Speaking Sessions (Phase 3)
 
 **`POST /voice/start`** — initiate daily conversation session with active vocabulary injection
-Request: `{ "scenarioPreset"?: "coffee_shop" | "hotel_travel" | "casual_chat" | "job_interview", "topic"?: "Ordering at a cafe", "targetWordsCount"?: 5 }`
-Response: `{ "sessionId": "...", "scenario": "Coffee Shop", "targetVocabulary": [{ "id": "...", "lemma": "scale", "meaning": "expand in size" }], "initialGreeting": "Hi there! Welcome to the cafe. What can I get started for you today?" }`
+Request: `{ "scenarioPreset"?: "coffee_shop" | "hotel_travel" | "casual_chat" | "job_interview", "topic"?: "Ordering at a cafe", "proficiencyLevel"?: "a1_a2" | "b1_c1", "targetWordsCount"?: 5 }`
+Response: `{ "sessionId": "...", "scenario": "Coffee Shop & Cafe Orders", "targetVocabulary": [{ "id": "...", "lemma": "scale", "meaning": "expand in size" }], "initialGreeting": "Hi there! Welcome to the cafe. What can I get started for you today?", "initialGreetingTranslation": "Chào bạn! Chào mừng đến quán cà phê. Tôi có thể chuẩn bị món gì cho bạn hôm nay?", "quickReplies": ["I would like an iced latte, please."] }`
 
 **`POST /voice/turn`** — process speech/text turn and retrieve AI conversational response
 Request: `{ "sessionId": "...", "userTranscript": "I'd like an iced latte, and can you scale up the cup size?", "userAudioBase64"?: "..." }`
-Response: `{ "assistantText": "Sure thing! A large iced latte coming right up. Anything else for you?", "detectedTargetWords": ["scale"], "phrasingFeedback": null, "targetWordsRemaining": [] }`
+Response: `{ "assistantText": "Sure thing! A large iced latte coming right up. Anything else for you?", "vietnameseTranslation": "Chắc chắn rồi! Một ly latte đá cỡ lớn có ngay đây. Bạn cần gì thêm không?", "detectedTargetWords": ["scale"], "phrasingFeedback": null, "targetWordsRemaining": [], "quickReplies": ["Thank you, that's all!"] }`
 
 **`POST /voice/end`** — finalize conversation session and return fluency summary
 Request: `{ "sessionId": "..." }`
 Response: `{ "sessionId": "...", "durationSeconds": 185, "spokenMetrics": { "totalWordsSpoken": 140, "speakingPaceWpm": 115, "fillerWordsCount": 3, "activationRate": 100, "conversationFluencyScore": 85 }, "dialogueSummary": "Great casual interaction at the coffee shop.", "naturalPhrasingTips": ["Instead of 'scale up the cup size', you can naturally say 'make it a large'."], "vocabularyMastered": ["scale"] }`
+
+**`GET /voice/sessions`** — list user's paginated voice conversation sessions
+Query: `?page=1&limit=10`
+Response: `{ "items": [{ "id": "...", "scenarioPreset": "coffee_shop", "topic": "Coffee Shop & Cafe Orders", "durationSeconds": 185, "status": "completed", "spokenMetrics": { "totalWordsSpoken": 140, "speakingPaceWpm": 115, "fillerWordsCount": 3, "activationRate": 100, "conversationFluencyScore": 85 }, "dialogueSummary": "...", "turnsCount": 6, "createdAt": "...", "updatedAt": "..." }], "total": 1, "page": 1, "limit": 10, "totalPages": 1 }`
+
+**`GET /voice/sessions/:id`** — retrieve full transcript, metrics, and summary for a voice session
+Response: `{ "id": "...", "scenarioPreset": "coffee_shop", "topic": "Coffee Shop & Cafe Orders", "durationSeconds": 185, "targetVocabulary": [{ "id": "...", "lemma": "scale", "meaning": "expand in size" }], "dialogueHistory": [{ "role": "assistant", "text": "...", "timestamp": "...", "detectedTargetWords": [], "phrasingFeedback": null, "vietnameseTranslation": "...", "quickReplies": [] }], "spokenMetrics": { "totalWordsSpoken": 140, "speakingPaceWpm": 115, "fillerWordsCount": 3, "activationRate": 100, "conversationFluencyScore": 85 }, "dialogueSummary": "...", "naturalPhrasingTips": ["..."], "status": "completed", "createdAt": "...", "updatedAt": "..." }`
+
+**`DELETE /voice/sessions/:id`** — soft delete a voice session
+Response: `{ "success": true }`
 
 ## Article & Story Reader (Phase 3)
 
@@ -348,6 +358,9 @@ Response:
   ]
 }
 ```
+
+**`GET /spatial/scenarios/:id`** (Bearer token required)
+Returns a single curated spatial preposition scenario matching `:id` (same object shape as an entry in `scenarios[]`), or `404 NOT_FOUND` if the scenario ID does not exist.
 
 ## Error Codes (non-exhaustive, extend as needed)
 

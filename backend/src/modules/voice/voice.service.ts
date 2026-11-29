@@ -187,6 +187,9 @@ export class VoiceService {
   }
 
   async handleTurn(userId: string, dto: VoiceTurnDto) {
+    if (!Types.ObjectId.isValid(userId) || !Types.ObjectId.isValid(dto.sessionId)) {
+      throw new NotFoundException('Voice conversation session not found.');
+    }
     const userObjId = new Types.ObjectId(userId);
     const session = await this.voiceSessionModel.findOne({
       _id: new Types.ObjectId(dto.sessionId),
@@ -261,6 +264,9 @@ export class VoiceService {
   }
 
   async endSession(userId: string, dto: EndVoiceSessionDto) {
+    if (!Types.ObjectId.isValid(userId) || !Types.ObjectId.isValid(dto.sessionId)) {
+      throw new NotFoundException('Voice conversation session not found.');
+    }
     const userObjId = new Types.ObjectId(userId);
     const session = await this.voiceSessionModel.findOne({
       _id: new Types.ObjectId(dto.sessionId),
@@ -378,6 +384,9 @@ export class VoiceService {
   }
 
   async getSessionById(id: string, userId: string) {
+    if (!Types.ObjectId.isValid(id) || !Types.ObjectId.isValid(userId)) {
+      throw new NotFoundException('Voice session not found.');
+    }
     const session = await this.voiceSessionModel.findOne({
       _id: new Types.ObjectId(id),
       userId: new Types.ObjectId(userId),
@@ -405,6 +414,9 @@ export class VoiceService {
   }
 
   async deleteSession(id: string, userId: string) {
+    if (!Types.ObjectId.isValid(id) || !Types.ObjectId.isValid(userId)) {
+      throw new NotFoundException('Voice session not found.');
+    }
     const session = await this.voiceSessionModel.findOneAndUpdate(
       {
         _id: new Types.ObjectId(id),

@@ -8,6 +8,7 @@ import { UsersService } from '../src/modules/users/users.service.js';
 import { TransformInterceptor } from '../src/core/interceptors/transform.interceptor.js';
 import { AllExceptionsFilter } from '../src/core/filters/all-exceptions.filter.js';
 import { JwtService } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
 
 describe('UsersController (e2e)', () => {
   let app: INestApplication;
@@ -67,9 +68,10 @@ describe('UsersController (e2e)', () => {
     await app.init();
 
     jwtService = moduleFixture.get<JwtService>(JwtService);
+    const configService = moduleFixture.get<ConfigService>(ConfigService);
     validToken = jwtService.sign(
       { sub: mockUserId, email: 'test@example.com' },
-      { secret: 'linguaflow-super-secret-jwt-key' },
+      { secret: configService.get<string>('JWT_SECRET') },
     );
   });
 
