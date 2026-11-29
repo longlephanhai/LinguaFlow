@@ -154,7 +154,7 @@ linguaflow/
 - **Player Anchoring:** Content script detects `<video>` element on YouTube / Netflix.
 - **Overlay Container:** Injects an isolated, non-intrusive container (`#linguaflow-yt-subtitles`) aligned with the player viewport.
 - **Dual Track Synchronization:** Synchronizes English (`text`) and Vietnamese (`translation`) cue lines using the video element's `timeupdate` event.
-- **Server-Side Vietnamese Translation:** `VideoService` resolves Vietnamese translations alongside the English track (via YouTube translated caption track `tlang=vi` aligned to cue indices, or fallback `vi` track) and caches them in `videoTranscripts`. The Extension never calls third-party translation APIs directly from the browser.
+- **Server-Side Vietnamese Translation:** `VideoService` resolves Vietnamese translations alongside the English track (via native `vi` track, YouTube `tlang=vi`, or server-side batch translation fallback when `tlang` is rate-limited/unavailable) and caches them in `videoTranscripts`. The Extension never calls third-party translation APIs directly from the browser.
 - **Live Subtitle Customization:** Users configure display mode (`bilingual` | `primary_only` | `translation_only` | `off`), primary/secondary font sizes, primary/secondary text colors, background opacity, bottom offset, and max width from the In-Page Study Panel. Settings persist in `chrome.storage.local` (`subtitleSettings`) and apply immediately via CSS custom properties without `innerHTML`.
 - **Interactive Tokens:** Subtitle sentences are tokenized using regex word boundaries. Each word is a clickable `<span>` element. Clicking dispatches an auto-pause to the underlying video and positions the contextual lookup popup.
 

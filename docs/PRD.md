@@ -311,7 +311,7 @@ flowchart TD
 **FR-VIDEO-001: Dual Subtitles & Appearance Customization on Video Players**
 - Extension renders dual subtitles (English + Vietnamese) over supported streaming players (YouTube, Netflix) with live-customizable appearance controls.
 - _AC-1:_ When video loads on YouTube (`youtube.com/watch*`), inject custom subtitle overlay layer synced to active player time, displaying English primary cues and Vietnamese secondary translations returned by `POST /video/transcript`.
-- _AC-2:_ Backend `VideoService` resolves Vietnamese translations (via YouTube translated timedtext `tlang=vi` aligned to English cues or fallback `vi` track) and caches them in `videoTranscripts`; Extension never calls third-party translation APIs directly from the browser.
+- _AC-2:_ Backend `VideoService` resolves Vietnamese translations (via native `vi` caption track, YouTube `tlang=vi`, or server-side batch translation fallback when YouTube rate-limits `tlang`) and caches them in `videoTranscripts`; Extension never calls third-party translation APIs directly from the browser.
 - _AC-3:_ Subtitle display and styling are customizable in real time from an in-panel Subtitle Settings view inside the In-Page Study Panel: Display Mode (`Bilingual: Original + Vietnamese`, `Original Only`, `Vietnamese Only`, `Off`), Primary & Secondary font size (`px`), Primary & Secondary text color, Background opacity (`%`), Bottom offset (`px`), Max width (`%`), and `Reset to Default`. Preferences persist in `chrome.storage.local`.
 - _AC-4:_ Video tracks are fetched without sending user credentials or telemetry to third parties.
 
