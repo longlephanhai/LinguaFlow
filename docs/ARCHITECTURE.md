@@ -26,7 +26,7 @@
 |---|---|
 | `frontend/` (React + TS + Vite) | SPA: Dashboard, Vocabulary Manager, Flashcard Review, Quiz, AI Chat, Writing Review, Settings, Video Study Room (P2) |
 | `extension/` (CRXJS: React + TS + Vite, Manifest V3) | `content script`: detects text selection, shows inline popup UI, injects video subtitle overlay layer (P2). `background` (service worker): holds auth token, proxies API calls. `popup`: extension toolbar icon UI |
-| `backend/` (NestJS + TS) | REST API. Modules: `AuthModule`, `UsersModule`, `RolesModule`, `PermissionsModule`, `VocabularyModule`, `ReviewModule`, `QuizModule`, `ChatModule`, `WritingModule`, `DashboardModule`, `VideoModule` (P2), `DictationModule` (P2), `ShadowingModule` (P2), `AiModule` |
+| `backend/` (NestJS + TS) | REST API. Modules: `AuthModule`, `UsersModule`, `VocabularyModule`, `ReviewModule`, `QuizModule`, `ChatModule`, `WritingModule`, `DashboardModule`, `VideoModule` (P2), `DictationModule` (P2), `ShadowingModule` (P2), `ReaderModule` (P3), `VoiceModule` (P3), `SpatialModule` (P3), `AiModule` |
 | MongoDB | Persistence — see `DATA-SCHEMA.md` |
 | Gemini API | Called only through `AiModule` — never imported directly in other modules |
 
@@ -43,8 +43,6 @@ linguaflow/
 │       └── modules/
 │           ├── auth/
 │           ├── users/
-│           ├── roles/
-│           ├── permissions/
 │           ├── vocabulary/
 │           ├── review/
 │           ├── quiz/
@@ -81,14 +79,10 @@ linguaflow/
 - `accessToken` short-lived (e.g., 15 min); `POST /auth/refresh` issues a new one using `refreshToken`.
 - Extension `background` service worker owns token refresh; `content` script requests the token from `background` via `chrome.runtime.sendMessage`.
 
-## 4.1 Authorization & RBAC (Role-Based Access Control)
+## 4.1 Authorization (Single-Learner Ownership)
 
-- **Roles & Permissions:** Managed dynamically via `RolesModule` and `PermissionsModule`.
-- **User Resolution:** `JwtStrategy` validates the JWT token and resolves the user along with their assigned `roleId` and populated `permissions`.
-- **Guards & Decorators:**
-  - `RolesGuard` + `@Roles(...)`: enforces role-based restrictions (e.g. `'admin'`).
-  - `PermissionsGuard` + `@RequirePermissions(...)`: enforces action-level permission checks (e.g. `'users:read'`, `'roles:manage'`).
-- **Default Fallback:** Users without an explicit `roleId` default to the standard `'user'` role with basic permissions.
+- **Self-Scoped JWT Auth:** `JwtStrategy` validates the bearer token, confirms the user exists (`isDeleted: false`), and attaches `{ userId, email }` to the request.
+- **Strict Ownership Enforcement:** Every protected endpoint uses `JwtAuthGuard` + `@CurrentUser('userId')` to scope all queries and mutations strictly to the authenticated learner (`userId`), including `/users/me` profile and settings routes. No multi-tenant RBAC roles or permissions are used.
 
 ## 5. Data Flow — Contextual Capture (core loop)
 

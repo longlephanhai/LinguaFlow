@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { NotFoundException } from '@nestjs/common';
+import { NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { UsersController } from './users.controller.js';
 import { UsersService } from './users.service.js';
 
@@ -18,7 +18,7 @@ describe('UsersController', () => {
     controller = new UsersController(mockUsersService as UsersService);
   });
 
-  describe('getUser', () => {
+  describe('getMe', () => {
     it('should return user without passwordHash or refreshTokenHash', async () => {
       const mockDoc = {
         toObject: () => ({
@@ -32,7 +32,7 @@ describe('UsersController', () => {
       };
       mockUsersService.findById.mockResolvedValue(mockDoc);
 
-      const result = await controller.getUser('123');
+      const result = await controller.getMe('123');
 
       expect(mockUsersService.findById).toHaveBeenCalledWith('123');
       expect(result).toEqual({
@@ -48,11 +48,18 @@ describe('UsersController', () => {
     it('should throw NotFoundException if user is not found', async () => {
       mockUsersService.findById.mockResolvedValue(null);
 
-      await expect(controller.getUser('999')).rejects.toThrow(NotFoundException);
+      await expect(controller.getMe('999')).rejects.toThrow(NotFoundException);
+    });
+
+    it('should throw UnauthorizedException if userId is missing', async () => {
+      await expect(controller.getMe(undefined)).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(mockUsersService.findById).not.toHaveBeenCalled();
     });
   });
 
-  describe('updateUser', () => {
+  describe('updateMe', () => {
     it('should update user and return result without sensitive fields', async () => {
       const mockDoc = {
         toObject: () => ({
@@ -65,7 +72,9 @@ describe('UsersController', () => {
       };
       mockUsersService.update.mockResolvedValue(mockDoc);
 
-      const result = await controller.updateUser('123', { displayName: 'Updated Name' });
+      const result = await controller.updateMe('123', {
+        displayName: 'Updated Name',
+      });
 
       expect(mockUsersService.update).toHaveBeenCalledWith('123', {
         displayName: 'Updated Name',
@@ -74,9 +83,16 @@ describe('UsersController', () => {
       expect(result).not.toHaveProperty('passwordHash');
       expect(result).not.toHaveProperty('refreshTokenHash');
     });
+
+    it('should throw UnauthorizedException if userId is missing', async () => {
+      await expect(
+        controller.updateMe(undefined, { displayName: 'Name' }),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(mockUsersService.update).not.toHaveBeenCalled();
+    });
   });
 
-  describe('updateSettings', () => {
+  describe('updateMySettings', () => {
     it('should merge settings, call service update, and return user without sensitive fields', async () => {
       const initialUser = {
         toObject: () => ({
@@ -104,7 +120,9 @@ describe('UsersController', () => {
       mockUsersService.findById.mockResolvedValue(initialUser);
       mockUsersService.update.mockResolvedValue(updatedUser);
 
-      const result = await controller.updateSettings('123', { dailyReviewGoal: 30 });
+      const result = await controller.updateMySettings('123', {
+        dailyReviewGoal: 30,
+      });
 
       expect(mockUsersService.findById).toHaveBeenCalledWith('123');
       expect(mockUsersService.update).toHaveBeenCalledWith('123', {
@@ -123,66 +141,15 @@ describe('UsersController', () => {
       mockUsersService.findById.mockResolvedValue(null);
 
       await expect(
-        controller.updateSettings('999', { dailyReviewGoal: 30 }),
+        controller.updateMySettings('999', { dailyReviewGoal: 30 }),
       ).rejects.toThrow(NotFoundException);
     });
 
-    it('should resolve "me" to currentUserId for updateSettings', async () => {
-      const initialUser = {
-        toObject: () => ({
-          _id: 'current_user_1',
-          settings: { dailyReviewGoal: 20 },
-        }),
-      };
-      const updatedUser = {
-        toObject: () => ({
-          _id: 'current_user_1',
-          settings: { dailyReviewGoal: 25 },
-        }),
-      };
-      mockUsersService.findById.mockResolvedValue(initialUser);
-      mockUsersService.update.mockResolvedValue(updatedUser);
-
-      const result = await controller.updateSettings('me', { dailyReviewGoal: 25 }, 'current_user_1');
-
-      expect(mockUsersService.findById).toHaveBeenCalledWith('current_user_1');
-      expect(mockUsersService.update).toHaveBeenCalledWith('current_user_1', {
-        settings: { dailyReviewGoal: 25 },
-      });
-      expect(result.settings.dailyReviewGoal).toBe(25);
-    });
-  });
-
-  describe('me alias', () => {
-    it('should resolve "me" to currentUserId in getUser', async () => {
-      const mockDoc = {
-        toObject: () => ({
-          _id: 'current_user_1',
-          email: 'me@example.com',
-          displayName: 'Current User',
-        }),
-      };
-      mockUsersService.findById.mockResolvedValue(mockDoc);
-
-      const result = await controller.getUser('me', 'current_user_1');
-
-      expect(mockUsersService.findById).toHaveBeenCalledWith('current_user_1');
-      expect(result.displayName).toBe('Current User');
-    });
-
-    it('should resolve "me" to currentUserId in updateUser', async () => {
-      const mockDoc = {
-        toObject: () => ({
-          _id: 'current_user_1',
-          displayName: 'New Name',
-        }),
-      };
-      mockUsersService.update.mockResolvedValue(mockDoc);
-
-      const result = await controller.updateUser('me', { displayName: 'New Name' }, 'current_user_1');
-
-      expect(mockUsersService.update).toHaveBeenCalledWith('current_user_1', { displayName: 'New Name' });
-      expect(result.displayName).toBe('New Name');
+    it('should throw UnauthorizedException if userId is missing', async () => {
+      await expect(
+        controller.updateMySettings(undefined, { dailyReviewGoal: 30 }),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(mockUsersService.findById).not.toHaveBeenCalled();
     });
   });
 });

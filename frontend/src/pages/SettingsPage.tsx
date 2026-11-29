@@ -473,7 +473,7 @@ export function SettingsPage() {
                     SM-2 SRS Active
                   </Badge>
                   <Badge variant="outline" color="gray">
-                    Role: {user?.role || 'Learner'}
+                    Learner Account
                   </Badge>
                 </Group>
               </Stack>

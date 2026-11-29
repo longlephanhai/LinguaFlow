@@ -8,10 +8,12 @@ import { AppModule } from '../src/app.module.js';
 import { UsersService } from '../src/modules/users/users.service.js';
 import { TransformInterceptor } from '../src/core/interceptors/transform.interceptor.js';
 import { AllExceptionsFilter } from '../src/core/filters/all-exceptions.filter.js';
+import { JwtService } from '@nestjs/jwt';
 
 describe('AuthController (e2e)', () => {
   let app: INestApplication;
   let mockUsersService: any;
+  let jwtService: JwtService;
 
   beforeEach(async () => {
     mockUsersService = {
@@ -40,6 +42,7 @@ describe('AuthController (e2e)', () => {
       }),
     );
     await app.init();
+    jwtService = moduleFixture.get<JwtService>(JwtService);
   });
 
   afterEach(async () => {
@@ -127,6 +130,47 @@ describe('AuthController (e2e)', () => {
       expect(res.status).toBe(401);
       expect(res.body.success).toBe(false);
       expect(res.body.error.code).toBe('UNAUTHORIZED');
+    });
+
+    it('should return current user profile without role or permissions when authenticated', async () => {
+      const mockUser = {
+        _id: 'user-e2e-me',
+        email: 'me@example.com',
+        displayName: 'Me User',
+        avatarUrl: null,
+        settings: {
+          dailyReviewGoal: 20,
+          quizDefaultCount: 10,
+          timezone: 'UTC',
+        },
+      };
+      mockUsersService.findById.mockResolvedValue(mockUser);
+
+      const token = jwtService.sign(
+        { sub: 'user-e2e-me', email: 'me@example.com' },
+        { secret: 'linguaflow-super-secret-jwt-key' },
+      );
+
+      const res = await request(app.getHttpServer())
+        .get('/auth/me')
+        .set('Authorization', `Bearer ${token}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data).toEqual({
+        id: 'user-e2e-me',
+        email: 'me@example.com',
+        displayName: 'Me User',
+        avatarUrl: null,
+        settings: {
+          dailyReviewGoal: 20,
+          quizDefaultCount: 10,
+          timezone: 'UTC',
+        },
+      });
+      expect(res.body.data).not.toHaveProperty('role');
+      expect(res.body.data).not.toHaveProperty('permissions');
+      expect(res.body.data).not.toHaveProperty('roleId');
     });
   });
 });

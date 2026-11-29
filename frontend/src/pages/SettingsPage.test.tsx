@@ -13,7 +13,6 @@ const mockUser = {
   email: 'alex@example.com',
   displayName: 'Alex Smith',
   avatarUrl: 'https://example.com/avatar.jpg',
-  role: 'Learner',
   settings: {
     dailyReviewGoal: 20,
     quizDefaultCount: 10,

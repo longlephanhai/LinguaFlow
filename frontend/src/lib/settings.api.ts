@@ -6,7 +6,6 @@ export interface UserProfileResponse {
   email: string;
   displayName: string;
   avatarUrl: string | null;
-  roleId?: string | null;
   settings: UserSettings;
   createdAt?: string;
   updatedAt?: string;

@@ -27,7 +27,6 @@ describe('UsersController (e2e)', () => {
       email: 'test@example.com',
       displayName: 'Test User',
       avatarUrl: null,
-      roleId: null,
       settings: {
         dailyReviewGoal: 20,
         quizDefaultCount: 10,
@@ -38,7 +37,6 @@ describe('UsersController (e2e)', () => {
         email: 'test@example.com',
         displayName: 'Test User',
         avatarUrl: null,
-        roleId: null,
         settings: {
           dailyReviewGoal: 20,
           quizDefaultCount: 10,
@@ -164,6 +162,80 @@ describe('UsersController (e2e)', () => {
       expect(res.status).toBe(400);
       expect(res.body.success).toBe(false);
       expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    });
+
+    it('should reject roleId in PATCH /users/me with 400 VALIDATION_ERROR', async () => {
+      const res = await request(app.getHttpServer())
+        .patch('/users/me')
+        .set('Authorization', `Bearer ${validToken}`)
+        .send({
+          roleId: '507f1f77bcf86cd799439011',
+        });
+
+      expect(res.status).toBe(400);
+      expect(res.body.success).toBe(false);
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    });
+  });
+
+  describe('Removed :id and RBAC endpoints', () => {
+    const otherUserId = '507f1f77bcf86cd799439012';
+
+    it('GET /users/:otherId should return 404 NOT_FOUND', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/users/${otherUserId}`)
+        .set('Authorization', `Bearer ${validToken}`);
+
+      expect(res.status).toBe(404);
+      expect(res.body.success).toBe(false);
+      expect(res.body.error.code).toBe('NOT_FOUND');
+    });
+
+    it('PATCH /users/:otherId should return 404 NOT_FOUND', async () => {
+      const res = await request(app.getHttpServer())
+        .patch(`/users/${otherUserId}`)
+        .set('Authorization', `Bearer ${validToken}`)
+        .send({ displayName: 'Hacked' });
+
+      expect(res.status).toBe(404);
+      expect(res.body.success).toBe(false);
+      expect(res.body.error.code).toBe('NOT_FOUND');
+    });
+
+    it('PATCH /users/:otherId/settings should return 404 NOT_FOUND', async () => {
+      const res = await request(app.getHttpServer())
+        .patch(`/users/${otherUserId}/settings`)
+        .set('Authorization', `Bearer ${validToken}`)
+        .send({ dailyReviewGoal: 50 });
+
+      expect(res.status).toBe(404);
+      expect(res.body.success).toBe(false);
+      expect(res.body.error.code).toBe('NOT_FOUND');
+    });
+
+    it('PATCH /users/:otherId/role should return 404 NOT_FOUND', async () => {
+      const res = await request(app.getHttpServer())
+        .patch(`/users/${otherUserId}/role`)
+        .set('Authorization', `Bearer ${validToken}`)
+        .send({ roleId: '507f1f77bcf86cd799439011' });
+
+      expect(res.status).toBe(404);
+      expect(res.body.success).toBe(false);
+      expect(res.body.error.code).toBe('NOT_FOUND');
+    });
+
+    it('GET /roles and GET /permissions should return 404 NOT_FOUND', async () => {
+      const rolesRes = await request(app.getHttpServer())
+        .get('/roles')
+        .set('Authorization', `Bearer ${validToken}`);
+      expect(rolesRes.status).toBe(404);
+      expect(rolesRes.body.error.code).toBe('NOT_FOUND');
+
+      const permsRes = await request(app.getHttpServer())
+        .get('/permissions')
+        .set('Authorization', `Bearer ${validToken}`);
+      expect(permsRes.status).toBe(404);
+      expect(permsRes.body.error.code).toBe('NOT_FOUND');
     });
   });
 

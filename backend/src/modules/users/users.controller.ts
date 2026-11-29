@@ -1,102 +1,80 @@
 import {
   Controller,
   Get,
-  Param,
   NotFoundException,
+  UnauthorizedException,
   Patch,
   Body,
   UseGuards,
 } from '@nestjs/common';
-import { Types } from 'mongoose';
 import { UsersService } from './users.service.js';
 import { UpdateUserDto } from './dto/update-user.dto.js';
 import { UpdateSettingsDto } from './dto/update-settings.dto.js';
-import { UpdateUserRoleDto } from './dto/update-user-role.dto.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
-import { RolesGuard } from '../auth/guards/roles.guard.js';
-import { Roles } from '../auth/decorators/roles.decorator.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
+import { User } from './schemas/user.schema.js';
 
 @Controller('users')
 @UseGuards(JwtAuthGuard)
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
-  @Get(':id')
-  async getUser(
-    @Param('id') id: string,
-    @CurrentUser('userId') currentUserId?: string,
-  ) {
-    const targetId = id === 'me' ? currentUserId : id;
-    const user = await this.usersService.findById(targetId!);
+  private requireUserId(userId?: string): string {
+    if (!userId) {
+      throw new UnauthorizedException('User is not authenticated');
+    }
+    return userId;
+  }
+
+  private sanitizeUser(user: User) {
+    const {
+      passwordHash: _passwordHash,
+      refreshTokenHash: _refreshTokenHash,
+      ...result
+    } = user.toObject();
+    return result;
+  }
+
+  @Get('me')
+  async getMe(@CurrentUser('userId') userId?: string) {
+    const targetId = this.requireUserId(userId);
+    const user = await this.usersService.findById(targetId);
     if (!user) {
       throw new NotFoundException('User not found');
     }
-    
-    // Do not return passwordHash and refreshTokenHash
-    const { passwordHash: _passwordHash, refreshTokenHash: _refreshTokenHash, ...result } = user.toObject();
-    
-    return result;
+
+    return this.sanitizeUser(user);
   }
 
-  @Patch(':id')
-  async updateUser(
-    @Param('id') id: string,
+  @Patch('me')
+  async updateMe(
+    @CurrentUser('userId') userId: string | undefined,
     @Body() updateUserDto: UpdateUserDto,
-    @CurrentUser('userId') currentUserId?: string,
   ) {
-    const targetId = id === 'me' ? currentUserId : id;
-    const updatePayload: any = { ...updateUserDto };
-    if (updateUserDto.roleId) {
-      updatePayload.roleId = new Types.ObjectId(updateUserDto.roleId);
-    }
-
-    const user = await this.usersService.update(targetId!, updatePayload);
-    const { passwordHash: _passwordHash, refreshTokenHash: _refreshTokenHash, ...result } = user.toObject();
-    
-    return result;
+    const targetId = this.requireUserId(userId);
+    const user = await this.usersService.update(targetId, { ...updateUserDto });
+    return this.sanitizeUser(user);
   }
 
-  @Patch(':id/role')
-  @UseGuards(RolesGuard)
-  @Roles('admin')
-  async updateUserRole(
-    @Param('id') id: string,
-    @Body() updateUserRoleDto: UpdateUserRoleDto,
-    @CurrentUser('userId') currentUserId?: string,
-  ) {
-    const targetId = id === 'me' ? currentUserId : id;
-    const user = await this.usersService.update(targetId!, {
-      roleId: new Types.ObjectId(updateUserRoleDto.roleId) as any,
-    });
-    const { passwordHash: _passwordHash, refreshTokenHash: _refreshTokenHash, ...result } = user.toObject();
-    
-    return result;
-  }
-
-  @Patch(':id/settings')
-  async updateSettings(
-    @Param('id') id: string,
+  @Patch('me/settings')
+  async updateMySettings(
+    @CurrentUser('userId') userId: string | undefined,
     @Body() updateSettingsDto: UpdateSettingsDto,
-    @CurrentUser('userId') currentUserId?: string,
   ) {
-    const targetId = id === 'me' ? currentUserId : id;
-    const user = await this.usersService.findById(targetId!);
+    const targetId = this.requireUserId(userId);
+    const user = await this.usersService.findById(targetId);
     if (!user) {
       throw new NotFoundException('User not found');
     }
 
     const userObj = user.toObject();
-    const updatedUser = await this.usersService.update(targetId!, {
+    const updatedUser = await this.usersService.update(targetId, {
       settings: {
         ...userObj.settings,
         ...updateSettingsDto,
       },
     });
 
-    const { passwordHash: _passwordHash, refreshTokenHash: _refreshTokenHash, ...result } = updatedUser.toObject();
-    
-    return result;
+    return this.sanitizeUser(updatedUser);
   }
 }
-
