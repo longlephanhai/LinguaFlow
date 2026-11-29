@@ -53,14 +53,23 @@
 
 - Dual Subtitle bar anchored at bottom center of `<video>`:
   - Top line: English target cue with clickable word tokens.
-  - Bottom line: Vietnamese translated cue.
-  - Masked state when Dictation Mode is active (`Dictation Mode Active — Subtitles Hidden` with optional Peek button).
+  - Bottom line: Vietnamese translated cue (high-contrast warm/cream default).
+  - Supports 4 display modes: **Bilingual (Original + Vietnamese)**, **Original Only**, **Vietnamese Only**, and **Off**.
+  - Masked state when Dictation Mode is active (`Dictation Mode Active — Subtitles Hidden` with optional Peek button, hiding both English and Vietnamese lines by default).
 - Word hover/click: Video auto-pauses, displays floating AI explanation popup with 1-click Save button (captures word + sentence + timestamp).
 - In-Page YouTube Study Panel (injected into `#secondary-inner` above recommendations, with a floating toggle pill near the player):
-  - Collapsible header with Video Title, Auth/Login status prompt (if logged out), and mode tabs: **Script**, **Dictation**, **Shadowing**.
-  - **Script Tab:** Search input + scrollable cue list with active cue highlight and click-to-seek.
+  - Collapsible header with Video Title, Subtitle Settings toggle (`⚙`), Auth/Login status prompt (if logged out), and mode tabs: **Script**, **Dictation**, **Shadowing**.
+  - **Subtitle Settings Drawer / Sub-view (`⚙`):** Live-preview appearance controls inside the study panel so learners see subtitle changes immediately on the video without closing the panel:
+    - Display Mode select (`Song ngữ (Gốc + Việt)` / `Chỉ tiếng Anh` / `Chỉ tiếng Việt` / `Tắt`)
+    - Original Font Size slider (`14–36px`) & Translation Font Size slider (`12–28px`)
+    - Original Text Color picker & Translation Text Color picker
+    - Background Opacity slider (`0–100%`)
+    - Bottom Offset slider (`20–160px`) & Max Width slider (`40–95%`)
+    - `Reset to Default` button (`Khôi phục mặc định`)
+    - *(Intentionally omits word-level "Lyric Glow" wave animations to keep clickable vocabulary tokens crisp and avoid timing drift on sentence-level cues.)*
+  - **Script Tab:** Search input + Auto-scroll toggle + scrollable cue list showing English text and Vietnamese translation with active cue highlight and click-to-seek.
   - **Dictation Tab:** Mode toggle (`Keywords` / `Full Sentence`), playback speed (`0.5x`, `0.75x`, `1.0x`), cue loop toggle, typing input (`Enter` to check), green/red feedback pills, `Hint` / `Reveal` / `Prev` / `Next` buttons, session progress + `Save Session` button.
-  - **Shadowing Tab:** Playback speed (`0.75x`, `0.85x`, `1.0x`), Auto-pause toggle, Target Sentence card, `Smart Shadow (1-Click)` / `Listen` / `Record (3s countdown)` / `Stop & Evaluate` controls, mic permission error banner if denied, score badge (0–100) + color-coded word breakdown + `Play Native` / `Play Mine` A/B comparison.
+  - **Shadowing Tab:** Playback speed (`0.75x`, `0.85x`, `1.0x`), Auto-pause toggle, Target Sentence card (with Vietnamese translation), `Smart Shadow (1-Click)` / `Listen` / `Record (3s countdown)` / `Stop & Evaluate` controls, mic permission error banner if denied, score badge (0–100) + color-coded word breakdown + `Play Native` / `Play Mine` A/B comparison.
 
 ## Web — Video Study Room (Phase 2)
 

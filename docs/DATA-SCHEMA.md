@@ -397,6 +397,7 @@ Stores segmented dialogue tracks parsed from YouTube or media URLs. Avoids re-fe
   provider: string,         // "youtube" | "netflix"
   videoId: string,          // external media identifier, indexed
   language: string,         // "en" | "vi" | ...
+  translationLanguage: string | null, // default "vi" — target language for segments[].translation
   videoTitle: string,
   durationSeconds: number,
 
@@ -619,4 +620,5 @@ This 3-layer constraint is a **fixed invariant** from `PRD.md §FR-VOCAB-002` an
 | v2 | 2026-10-18 | RBAC Authorization — added `roles` and `permissions` collections, added `roleId` reference to `users` |
 | v3 | 2026-11-10 | Phase 3 Expansion — added `voiceSessions` collection for everyday scenario conversation, added `documents` collection for authentic article/story reading and vocabulary discovery |
 | v4 | 2026-11-29 | Removed unused RBAC collections (`roles`, `permissions`) and `users.roleId`; single-learner JWT ownership model |
+| v5 | 2026-11-29 | Added `translationLanguage` (`"vi" \| null`) on `videoTranscripts` to track server-side Vietnamese subtitle translation caching and backfill un-translated cached transcripts |
 

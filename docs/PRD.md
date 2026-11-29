@@ -308,11 +308,12 @@ flowchart TD
 
 ### 6.9 Video Subtitle Interaction (Chrome Extension) — P2
 
-**FR-VIDEO-001: Dual Subtitles on Video Players**
-- Extension renders dual subtitles (English + Vietnamese) over supported streaming players (YouTube, Netflix).
-- _AC-1:_ When video loads on YouTube (`youtube.com/watch*`), inject custom subtitle overlay layer synced to active player time.
-- _AC-2:_ Subtitle styling (font size, background opacity, dual/single language toggle) is customizable via quick settings overlay widget.
-- _AC-3:_ Video tracks are fetched without sending user credentials or telemetry to third parties.
+**FR-VIDEO-001: Dual Subtitles & Appearance Customization on Video Players**
+- Extension renders dual subtitles (English + Vietnamese) over supported streaming players (YouTube, Netflix) with live-customizable appearance controls.
+- _AC-1:_ When video loads on YouTube (`youtube.com/watch*`), inject custom subtitle overlay layer synced to active player time, displaying English primary cues and Vietnamese secondary translations returned by `POST /video/transcript`.
+- _AC-2:_ Backend `VideoService` resolves Vietnamese translations (via YouTube translated timedtext `tlang=vi` aligned to English cues or fallback `vi` track) and caches them in `videoTranscripts`; Extension never calls third-party translation APIs directly from the browser.
+- _AC-3:_ Subtitle display and styling are customizable in real time from an in-panel Subtitle Settings view inside the In-Page Study Panel: Display Mode (`Bilingual: Original + Vietnamese`, `Original Only`, `Vietnamese Only`, `Off`), Primary & Secondary font size (`px`), Primary & Secondary text color, Background opacity (`%`), Bottom offset (`px`), Max width (`%`), and `Reset to Default`. Preferences persist in `chrome.storage.local`.
+- _AC-4:_ Video tracks are fetched without sending user credentials or telemetry to third parties.
 
 **FR-VIDEO-002: Interactive Subtitle Word Lookup (Click-to-Lookup)**
 - Subtitle tokens are individually clickable.
@@ -335,7 +336,7 @@ flowchart TD
 **FR-VIDEO-005: In-Page YouTube Study Panel (Watch / Dictation / Shadowing)**
 - Extension injects a collapsible 3-mode Study Panel directly into `youtube.com/watch*` pages (docked in the right sidebar or floating toggle) so learners can practice listening and speaking without leaving YouTube.
 - _AC-1:_ **Script (Watch) Mode** renders searchable transcript cues synced with the YouTube `<video>` element; clicking a cue seeks and plays immediately.
-- _AC-2:_ **Dictation Mode** operates on the active YouTube `<video>` cue loop, masks `#linguaflow-yt-subtitles` to prevent answer leaks, supports Keywords (blanks) & Full Sentence modes, playback speed (`0.5x`, `0.75x`, `1.0x`), Hint/Reveal, and saves progress via `POST /dictation/sessions`.
+- _AC-2:_ **Dictation Mode** operates on the active YouTube `<video>` cue loop, masks **both** English and Vietnamese lines in `#linguaflow-yt-subtitles` by default to prevent answer leaks, supports Keywords (blanks) & Full Sentence modes, playback speed (`0.5x`, `0.75x`, `1.0x`), Hint/Reveal, and saves progress via `POST /dictation/sessions`.
 - _AC-3:_ **Shadowing Mode** plays the native cue with auto-pause/rewind, records user microphone audio via `MediaRecorder` (`audio/webm`), sends audio via `background.ts` to `POST /shadowing/evaluate`, displays score + word breakdown, and supports A/B playback (Native cue vs My Recording via Web Audio API).
 - _AC-4:_ All DOM elements are created safely without `innerHTML`/`eval()`, keyboard typing inside the panel stops event propagation to YouTube hotkeys, and JWT tokens remain isolated in `background.ts`.
 

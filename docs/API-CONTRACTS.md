@@ -262,9 +262,10 @@ Response:
 
 ## Video & Transcripts (Phase 2)
 
-**`POST /video/transcript`** — fetch or retrieve cached subtitles for media URL
-Request: `{ "videoUrl": "https://www.youtube.com/watch?v=...", "language"?: "en" }`
-Response: `{ "videoId": "...", "provider": "youtube", "videoTitle": "...", "durationSeconds": 300, "segments": [{ "index": 0, "startSeconds": 1.2, "endSeconds": 4.5, "text": "...", "translation": "..." }] }`
+**`POST /video/transcript`** — fetch or retrieve cached subtitles (with optional Vietnamese translation) for media URL
+Request: `{ "videoUrl": "https://www.youtube.com/watch?v=...", "language"?: "en", "translationLanguage"?: "vi" | null }` *(defaults to `"vi"` when omitted; pass `null` or `"none"` to skip translation)*
+Response: `{ "videoId": "...", "provider": "youtube", "videoTitle": "...", "durationSeconds": 300, "translationLanguage": "vi", "segments": [{ "index": 0, "startSeconds": 1.2, "endSeconds": 4.5, "text": "...", "translation": "..." | null }] }`
+*(note: `VideoService` populates `segments[].translation` server-side from YouTube `tlang` aligned caption tracks and caches results in `videoTranscripts`; `translation` is `null` if unavailable for the video)*
 
 ## Dictation (Phase 2)
 
