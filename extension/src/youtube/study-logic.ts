@@ -37,6 +37,23 @@ export interface ShadowingEvaluationResult {
   generalTips: string;
 }
 
+export function findActiveCueIndex(
+  segments: TranscriptSegment[],
+  currentTime: number,
+): number {
+  if (!Array.isArray(segments) || segments.length === 0 || !Number.isFinite(currentTime)) {
+    return -1;
+  }
+  // Scan backwards so overlapping ASR cues resolve to the most recently started active cue
+  for (let i = segments.length - 1; i >= 0; i -= 1) {
+    const seg = segments[i];
+    if (seg.startSeconds <= currentTime && currentTime <= seg.endSeconds) {
+      return i;
+    }
+  }
+  return -1;
+}
+
 export function formatTime(seconds: number): string {
   const safeSeconds = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
   const mins = Math.floor(safeSeconds / 60);

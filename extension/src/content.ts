@@ -1,6 +1,13 @@
 // Content Script enforcing Architecture §8 Privacy Boundary & Phase 2 Video Features
 import { YouTubeStudyPanel } from './youtube/study-panel.js';
-import type { TranscriptSegment } from './youtube/study-logic.js';
+import { findActiveCueIndex, type TranscriptSegment } from './youtube/study-logic.js';
+import {
+  DEFAULT_SUBTITLE_SETTINGS,
+  type SubtitleSettings,
+  applySubtitleSettingsToContainer,
+  loadSubtitleSettings,
+  subscribeSubtitleSettings,
+} from './youtube/subtitle-settings.js';
 
 export interface MediaMetadataPayload {
   provider: 'youtube' | 'netflix' | 'web';
@@ -355,19 +362,61 @@ export function showExplanationPopup(
 let ytCurrentVideoId: string | null = null;
 let ytSegments: SubtitleSegment[] = [];
 let ytActiveSegment: SubtitleSegment | null = null;
-let ytSubtitlesContainer: HTMLElement | null = null;
 let ytTranscriptSource: 'none' | 'fallback' | 'backend' = 'none';
 let ytSubtitlesMasked = false;
 let ytStudyPanel: YouTubeStudyPanel | null = null;
+let ytSubtitleSettings: SubtitleSettings = { ...DEFAULT_SUBTITLE_SETTINGS };
+let ytSubtitleSettingsUnsubscribe: (() => void) | null = null;
+let lastRenderedSubtitle: { text: string; translation: string | null } | null = null;
+let ytRafId: number | null = null;
+let boundVideoEl: HTMLVideoElement | null = null;
+let boundCCButtonEl: HTMLButtonElement | null = null;
+
+function applySubtitleSettingsUpdate(nextSettings: SubtitleSettings) {
+  ytSubtitleSettings = nextSettings;
+  if (typeof document === 'undefined') return;
+  const container = document.getElementById('linguaflow-yt-subtitles');
+  if (container) {
+    applySubtitleSettingsToContainer(container, ytSubtitleSettings);
+  }
+  if (
+    container ||
+    ytSubtitlesMasked ||
+    ytActiveSegment ||
+    lastObservedCaptionText ||
+    lastRenderedSubtitle
+  ) {
+    refreshSubtitleDisplay();
+  }
+}
+
+export async function initSubtitleSettings(): Promise<SubtitleSettings> {
+  if (ytSubtitleSettingsUnsubscribe) {
+    ytSubtitleSettingsUnsubscribe();
+    ytSubtitleSettingsUnsubscribe = null;
+  }
+
+  ytSubtitleSettingsUnsubscribe = subscribeSubtitleSettings((nextSettings) => {
+    applySubtitleSettingsUpdate(nextSettings);
+  });
+
+  const loaded = await loadSubtitleSettings();
+  applySubtitleSettingsUpdate(loaded);
+  return loaded;
+}
+
+export function setSubtitlesMasked(masked: boolean) {
+  if (ytSubtitlesMasked === masked) return;
+  ytSubtitlesMasked = masked;
+  refreshSubtitleDisplay();
+}
 
 function getOrCreateStudyPanel(): YouTubeStudyPanel {
   if (!ytStudyPanel) {
     ytStudyPanel = new YouTubeStudyPanel({
       getVideoElement: getYouTubeVideoElement,
       onMaskSubtitlesChange: (masked) => {
-        if (ytSubtitlesMasked === masked) return;
-        ytSubtitlesMasked = masked;
-        refreshSubtitleDisplay();
+        setSubtitlesMasked(masked);
       },
     });
   }
@@ -416,7 +465,9 @@ function getYouTubeVideoElement(): HTMLVideoElement | null {
 
 function ensureSubtitleContainer(): HTMLElement | null {
   let container = document.getElementById('linguaflow-yt-subtitles');
-  if (container) return container;
+  if (container) {
+    return container;
+  }
 
   const player =
     document.getElementById('movie_player') ||
@@ -458,7 +509,7 @@ function ensureSubtitleContainer(): HTMLElement | null {
   container.appendChild(hotkeysHint);
 
   player.appendChild(container);
-  ytSubtitlesContainer = container;
+  applySubtitleSettingsToContainer(container, ytSubtitleSettings);
   return container;
 }
 
@@ -472,7 +523,8 @@ export function renderMaskedSubtitleOverlay() {
   // Idempotent guard: avoid mutating DOM if masked banner is already rendered
   if (
     container.style.display === 'flex' &&
-    primaryLine?.querySelector('.lf-yt-masked-banner')
+    primaryLine?.querySelector('.lf-yt-masked-banner') &&
+    (!primaryLine.style || primaryLine.style.display !== 'none')
   ) {
     return;
   }
@@ -483,6 +535,9 @@ export function renderMaskedSubtitleOverlay() {
     secondaryLine.style.display = 'none';
   }
   if (!primaryLine) return;
+  if (primaryLine.style) {
+    primaryLine.style.display = '';
+  }
 
   primaryLine.replaceChildren();
   const maskedWrap = document.createElement('span');
@@ -506,13 +561,17 @@ export function renderMaskedSubtitleOverlay() {
   primaryLine.appendChild(maskedWrap);
 }
 
-function refreshSubtitleDisplay() {
+export function refreshSubtitleDisplay() {
   if (ytSubtitlesMasked) {
     renderMaskedSubtitleOverlay();
     return;
   }
 
-  if (!isYouTubeCCEnabled()) {
+  const hasCCButton =
+    typeof document !== 'undefined' &&
+    Boolean(document.querySelector('.ytp-subtitles-button'));
+
+  if (hasCCButton && !isYouTubeCCEnabled()) {
     renderSubtitleText('');
     return;
   }
@@ -521,12 +580,26 @@ function refreshSubtitleDisplay() {
     renderSubtitleCue(ytActiveSegment);
   } else if (lastObservedCaptionText) {
     renderSubtitleText(lastObservedCaptionText);
+  } else if (lastRenderedSubtitle) {
+    renderSubtitleText(lastRenderedSubtitle.text, lastRenderedSubtitle.translation);
   } else {
     renderSubtitleText('');
   }
 }
 
 export function renderSubtitleText(text: string, translation: string | null = null) {
+  const trimmedText = text ? text.trim() : '';
+  const trimmedTranslation = translation ? translation.trim() : '';
+
+  if (!trimmedText && !trimmedTranslation) {
+    lastRenderedSubtitle = null;
+  } else {
+    lastRenderedSubtitle = {
+      text,
+      translation: trimmedTranslation || null,
+    };
+  }
+
   if (ytSubtitlesMasked) {
     renderMaskedSubtitleOverlay();
     return;
@@ -537,70 +610,123 @@ export function renderSubtitleText(text: string, translation: string | null = nu
 
   const primaryLine = container.querySelector('.lf-yt-sub-line.lf-primary') as HTMLElement;
   const secondaryLine = container.querySelector('.lf-yt-sub-line.lf-secondary') as HTMLElement;
+  const mode = ytSubtitleSettings.displayMode;
 
-  if (!text || !text.trim()) {
+  const hideAllLines = () => {
     container.style.display = 'none';
-    if (primaryLine) primaryLine.replaceChildren();
+    if (primaryLine) {
+      primaryLine.replaceChildren();
+      if (primaryLine.style) {
+        primaryLine.style.display = 'none';
+      }
+    }
     if (secondaryLine) {
       secondaryLine.replaceChildren();
-      secondaryLine.style.display = 'none';
+      if (secondaryLine.style) {
+        secondaryLine.style.display = 'none';
+      }
+    }
+  };
+
+  if (mode === 'off' || (!trimmedText && !trimmedTranslation)) {
+    hideAllLines();
+    return;
+  }
+
+  if (mode === 'translation_only') {
+    if (primaryLine) {
+      primaryLine.replaceChildren();
+      if (primaryLine.style) {
+        primaryLine.style.display = 'none';
+      }
+    }
+    if (!trimmedTranslation) {
+      container.style.display = 'none';
+      if (secondaryLine) {
+        secondaryLine.replaceChildren();
+        if (secondaryLine.style) {
+          secondaryLine.style.display = 'none';
+        }
+      }
+      return;
+    }
+    container.style.display = 'flex';
+    if (secondaryLine) {
+      secondaryLine.textContent = trimmedTranslation;
+      if (secondaryLine.style) {
+        secondaryLine.style.display = 'block';
+      }
     }
     return;
   }
 
+  if (!trimmedText) {
+    hideAllLines();
+    return;
+  }
+
   container.style.display = 'flex';
-  primaryLine.replaceChildren();
-
-  const tokens = tokenizeSubtitleSentence(text);
-  const video = getYouTubeVideoElement();
-
-  tokens.forEach((token) => {
-    if (token.isWord) {
-      const span = document.createElement('span');
-      span.className = 'lf-yt-word';
-      span.textContent = token.text;
-
-      span.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-
-        if (video) {
-          video.pause();
-        }
-
-        const rect = span.getBoundingClientRect();
-        const videoId = getYouTubeVideoId();
-        const videoTitle = document.title.replace(' - YouTube', '').trim();
-        const timestampSeconds = video ? Math.floor(video.currentTime) : null;
-
-        showExplanationPopup(
-          rect,
-          token.text,
-          text,
-          window.location.href,
-          videoTitle,
-          {
-            provider: 'youtube',
-            videoId,
-            timestampSeconds,
-            videoTitle,
-          },
-        );
-      });
-
-      primaryLine.appendChild(span);
-    } else {
-      primaryLine.appendChild(document.createTextNode(token.text));
+  if (primaryLine) {
+    if (primaryLine.style) {
+      primaryLine.style.display = '';
     }
-  });
+    primaryLine.replaceChildren();
+
+    const tokens = tokenizeSubtitleSentence(text);
+    const video = getYouTubeVideoElement();
+
+    tokens.forEach((token) => {
+      if (token.isWord) {
+        const span = document.createElement('span');
+        span.className = 'lf-yt-word';
+        span.textContent = token.text;
+
+        span.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+
+          if (video) {
+            video.pause();
+          }
+
+          const rect = span.getBoundingClientRect();
+          const videoId = getYouTubeVideoId();
+          const videoTitle = document.title.replace(' - YouTube', '').trim();
+          const timestampSeconds = video ? Math.floor(video.currentTime) : null;
+
+          showExplanationPopup(
+            rect,
+            token.text,
+            text,
+            window.location.href,
+            videoTitle,
+            {
+              provider: 'youtube',
+              videoId,
+              timestampSeconds,
+              videoTitle,
+            },
+          );
+        });
+
+        primaryLine.appendChild(span);
+      } else {
+        primaryLine.appendChild(document.createTextNode(token.text));
+      }
+    });
+  }
 
   if (secondaryLine) {
-    if (translation) {
-      secondaryLine.textContent = translation;
-      secondaryLine.style.display = 'block';
+    if (mode === 'bilingual' && trimmedTranslation) {
+      secondaryLine.textContent = trimmedTranslation;
+      if (secondaryLine.style) {
+        secondaryLine.style.display = 'block';
+      }
     } else {
       secondaryLine.replaceChildren();
-      secondaryLine.style.display = 'none';
+      if (secondaryLine.style) {
+        secondaryLine.style.display = 'none';
+      }
     }
   }
 }
@@ -766,15 +892,18 @@ function tryExtractBrowserCaptionTracks(expectedVideoId: string) {
   }
 }
 
-function fetchTranscriptForCurrentVideo() {
+export function fetchTranscriptForCurrentVideo() {
   const videoId = getYouTubeVideoId();
   if (!videoId || videoId === ytCurrentVideoId) return;
+
+  stopSubtitleSyncLoop();
 
   ytCurrentVideoId = videoId;
   ytSegments = [];
   ytActiveSegment = null;
   ytTranscriptSource = 'none';
   lastObservedCaptionText = '';
+  lastRenderedSubtitle = null;
 
   const fallbackTitle = document.title.replace(' - YouTube', '').trim() || 'YouTube Video';
   const panel = getOrCreateStudyPanel();
@@ -787,6 +916,7 @@ function fetchTranscriptForCurrentVideo() {
       payload: {
         videoUrl: window.location.href,
         language: 'en',
+        translationLanguage: 'vi',
       },
     },
     (res) => {
@@ -823,13 +953,65 @@ function fetchTranscriptForCurrentVideo() {
   );
 }
 
-function resetYouTubeStudyState() {
+export function stopSubtitleSyncLoop() {
+  if (ytRafId !== null) {
+    if (typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(ytRafId);
+    }
+    ytRafId = null;
+  }
+}
+
+function tickSubtitleSyncLoop() {
+  ytRafId = null;
+  const video = getYouTubeVideoElement();
+  if (!video || video.paused || video.ended) {
+    return;
+  }
+
+  onTimeUpdate();
+
+  if (!video.paused && !video.ended && typeof requestAnimationFrame === 'function') {
+    ytRafId = requestAnimationFrame(tickSubtitleSyncLoop);
+  }
+}
+
+export function startSubtitleSyncLoop() {
+  if (ytRafId !== null || typeof requestAnimationFrame !== 'function') {
+    return;
+  }
+  const video = getYouTubeVideoElement();
+  if (!video || video.paused || video.ended) {
+    return;
+  }
+  ytRafId = requestAnimationFrame(tickSubtitleSyncLoop);
+}
+
+export function detachYouTubeVideoListeners() {
+  if (boundVideoEl) {
+    boundVideoEl.removeEventListener('timeupdate', onTimeUpdate);
+    boundVideoEl.removeEventListener('play', startSubtitleSyncLoop);
+    boundVideoEl.removeEventListener('pause', stopSubtitleSyncLoop);
+    boundVideoEl.removeEventListener('ended', stopSubtitleSyncLoop);
+    boundVideoEl = null;
+  }
+  if (boundCCButtonEl) {
+    boundCCButtonEl.removeEventListener('click', onCCStateToggle);
+    boundCCButtonEl = null;
+  }
+}
+
+export function resetYouTubeStudyState() {
+  stopSubtitleSyncLoop();
+  detachYouTubeVideoListeners();
+
   ytCurrentVideoId = null;
   ytSegments = [];
   ytActiveSegment = null;
   ytTranscriptSource = 'none';
   ytSubtitlesMasked = false;
   lastObservedCaptionText = '';
+  lastRenderedSubtitle = null;
 
   if (captionObserver) {
     captionObserver.disconnect();
@@ -849,24 +1031,35 @@ function resetYouTubeStudyState() {
   }
 }
 
-function setupYouTubeVideoListeners() {
-  const video = getYouTubeVideoElement();
-  if (!video) return;
+export function setupYouTubeVideoListeners() {
+  detachYouTubeVideoListeners();
 
-  video.removeEventListener('timeupdate', onTimeUpdate);
-  video.addEventListener('timeupdate', onTimeUpdate);
+  const video = getYouTubeVideoElement();
+  if (video) {
+    video.addEventListener('timeupdate', onTimeUpdate);
+    video.addEventListener('play', startSubtitleSyncLoop);
+    video.addEventListener('pause', stopSubtitleSyncLoop);
+    video.addEventListener('ended', stopSubtitleSyncLoop);
+    boundVideoEl = video;
+
+    if (!video.paused && !video.ended) {
+      startSubtitleSyncLoop();
+    }
+  }
 
   const ccBtn = document.querySelector<HTMLButtonElement>('.ytp-subtitles-button');
   if (ccBtn) {
-    ccBtn.removeEventListener('click', onCCStateToggle);
     ccBtn.addEventListener('click', onCCStateToggle);
+    boundCCButtonEl = ccBtn;
   }
 
-  setupNativeCaptionObserver();
-  document.getElementById('lf-yt-cc-prompt')?.remove();
+  if (video) {
+    setupNativeCaptionObserver();
+    document.getElementById('lf-yt-cc-prompt')?.remove();
+  }
 }
 
-function onTimeUpdate() {
+export function onTimeUpdate() {
   const video = getYouTubeVideoElement();
   if (!video) return;
 
@@ -874,7 +1067,18 @@ function onTimeUpdate() {
   ytStudyPanel?.onVideoTimeUpdate(currentTime);
 
   if (ytSubtitlesMasked) {
-    renderMaskedSubtitleOverlay();
+    if (ytSegments.length > 0) {
+      const idx = findActiveCueIndex(ytSegments, currentTime);
+      ytActiveSegment = idx !== -1 ? ytSegments[idx] : null;
+    }
+    const existingSubContainer = document.getElementById('linguaflow-yt-subtitles');
+    if (
+      !existingSubContainer ||
+      existingSubContainer.style.display !== 'flex' ||
+      !existingSubContainer.querySelector('.lf-yt-masked-banner')
+    ) {
+      renderMaskedSubtitleOverlay();
+    }
     return;
   }
 
@@ -889,12 +1093,11 @@ function onTimeUpdate() {
 
   if (ytSegments.length === 0) return;
 
-  const currentSegment = ytSegments.find(
-    (s) => s.startSeconds <= currentTime && currentTime <= s.endSeconds,
-  );
+  const idx = findActiveCueIndex(ytSegments, currentTime);
+  const currentSegment = idx !== -1 ? ytSegments[idx] : null;
 
   if (currentSegment !== ytActiveSegment) {
-    ytActiveSegment = currentSegment || null;
+    ytActiveSegment = currentSegment;
     renderSubtitleCue(ytActiveSegment);
   }
 }
@@ -955,25 +1158,33 @@ if (typeof document !== 'undefined') {
 }
 
 // Periodic check for YouTube SPA navigation & CC state
-if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-  const handleYouTubeRouteCheck = () => {
-    if (isYouTubeWatchPage()) {
-      const videoId = getYouTubeVideoId();
-      if (videoId && videoId !== ytCurrentVideoId) {
-        fetchTranscriptForCurrentVideo();
-        setupYouTubeVideoListeners();
-      } else {
-        ytStudyPanel?.mountOrUpdateDock();
-        document.getElementById('lf-yt-cc-prompt')?.remove();
-        if (!captionObserver) {
-          setupNativeCaptionObserver();
-        }
-      }
-    } else if (ytCurrentVideoId !== null || ytStudyPanel) {
-      resetYouTubeStudyState();
-    }
-  };
+export function handleYouTubeRouteCheck() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
+  if (isYouTubeWatchPage()) {
+    const videoId = getYouTubeVideoId();
+    if (videoId && videoId !== ytCurrentVideoId) {
+      fetchTranscriptForCurrentVideo();
+      setupYouTubeVideoListeners();
+    } else {
+      ytStudyPanel?.mountOrUpdateDock();
+      document.getElementById('lf-yt-cc-prompt')?.remove();
+      if (!captionObserver) {
+        setupNativeCaptionObserver();
+      }
+      if (
+        getYouTubeVideoElement() !== boundVideoEl ||
+        document.querySelector<HTMLButtonElement>('.ytp-subtitles-button') !== boundCCButtonEl
+      ) {
+        setupYouTubeVideoListeners();
+      }
+    }
+  } else if (ytCurrentVideoId !== null || ytStudyPanel) {
+    resetYouTubeStudyState();
+  }
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   window.addEventListener('yt-navigate-finish', () => {
     handleYouTubeRouteCheck();
   });
@@ -983,4 +1194,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   }
 
   setInterval(handleYouTubeRouteCheck, 1000);
+}
+
+if (typeof document !== 'undefined') {
+  void initSubtitleSettings();
 }

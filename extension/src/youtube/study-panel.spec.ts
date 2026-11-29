@@ -739,4 +739,32 @@ describe('YouTubeStudyPanel', () => {
 
     studyPanel.destroy();
   });
+
+  it('should highlight the newest overlapping ASR cue in Script tab on onVideoTimeUpdate', () => {
+    const studyPanel = new YouTubeStudyPanel({
+      getVideoElement: () => mockVideo,
+      onMaskSubtitlesChange: maskSpy,
+    });
+    studyPanel.setVideoData({
+      videoId: 'asr-overlap',
+      videoTitle: 'ASR Overlap Test',
+      segments: [
+        { index: 0, startSeconds: 25, endSeconds: 28.5, text: 'First overlapping cue', translation: 'Câu 1' },
+        { index: 1, startSeconds: 27, endSeconds: 30.5, text: 'Second overlapping cue', translation: 'Câu 2' },
+        { index: 2, startSeconds: 28, endSeconds: 32, text: 'Newest active cue', translation: 'Câu 3' },
+      ],
+      isLoading: false,
+    });
+
+    studyPanel.onVideoTimeUpdate(28.0);
+
+    const panelEl = fakeDoc.getElementById('linguaflow-study-panel')!;
+    const rows = panelEl.querySelectorAll('lf-sp-cue-row');
+    expect(rows.length).toBe(3);
+    expect(rows[0].classList.contains('lf-cue-active')).toBe(false);
+    expect(rows[1].classList.contains('lf-cue-active')).toBe(false);
+    expect(rows[2].classList.contains('lf-cue-active')).toBe(true);
+
+    studyPanel.destroy();
+  });
 });

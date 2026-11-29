@@ -5,8 +5,10 @@ import {
   COMMON_STOPWORDS,
   computeDictationAccuracy,
   computeFullSentenceDiff,
+  findActiveCueIndex,
   formatTime,
   getKeywordBlanks,
+  type TranscriptSegment,
 } from './study-logic.js';
 import { classifyMicError, MicRecorderError } from './audio-recorder.js';
 
@@ -177,6 +179,28 @@ describe('Audio Recorder - classifyMicError', () => {
   it('returns existing MicRecorderError unchanged', () => {
     const original = new MicRecorderError('UNSUPPORTED', 'No mediaDevices');
     expect(classifyMicError(original)).toBe(original);
+  });
+});
+
+describe('YouTube Study Logic - findActiveCueIndex', () => {
+  const overlappingAsrSegments: TranscriptSegment[] = [
+    { index: 0, startSeconds: 25, endSeconds: 28.5, text: 'First overlapping cue' },
+    { index: 1, startSeconds: 27, endSeconds: 30.5, text: 'Second overlapping cue' },
+    { index: 2, startSeconds: 28, endSeconds: 32, text: 'Newest active cue' },
+  ];
+
+  it('selects the most recently started cue when ASR segments overlap', () => {
+    expect(findActiveCueIndex(overlappingAsrSegments, 26)).toBe(0);
+    expect(findActiveCueIndex(overlappingAsrSegments, 27.5)).toBe(1);
+    expect(findActiveCueIndex(overlappingAsrSegments, 28.0)).toBe(2);
+    expect(findActiveCueIndex(overlappingAsrSegments, 29.5)).toBe(2);
+  });
+
+  it('returns -1 when outside all cue ranges, empty, or non-finite time', () => {
+    expect(findActiveCueIndex(overlappingAsrSegments, 10)).toBe(-1);
+    expect(findActiveCueIndex(overlappingAsrSegments, 35)).toBe(-1);
+    expect(findActiveCueIndex([], 28)).toBe(-1);
+    expect(findActiveCueIndex(overlappingAsrSegments, Number.NaN)).toBe(-1);
   });
 });
 

@@ -3,6 +3,7 @@ import {
   checkKeywordMatch,
   computeDictationAccuracy,
   computeFullSentenceDiff,
+  findActiveCueIndex,
   formatTime,
   FullSentenceDiffResult,
   getKeywordBlanks,
@@ -242,9 +243,7 @@ export class YouTubeStudyPanel {
       return;
     }
 
-    const idx = this.segments.findIndex(
-      (s) => s.startSeconds <= currentTime && currentTime <= s.endSeconds,
-    );
+    const idx = findActiveCueIndex(this.segments, currentTime);
     if (idx !== -1 && idx !== this.currentCueIndex) {
       this.currentCueIndex = idx;
       this.updateScriptActiveHighlight();
