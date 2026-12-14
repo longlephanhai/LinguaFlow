@@ -1,0 +1,116 @@
+name: Deploy (GHCR + Render + Extension)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "extension/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy-backend:
+    name: Build & Push GHCR + Trigger Render
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve lowercase image name
+        id: meta
+        env:
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          OWNER=$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')
+          echo "image=ghcr.io/${OWNER}/linguaflow-backend" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push backend image (linux/amd64)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ github.sha }}
+            ${{ steps.meta.outputs.image }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trigger Render Deploy Hook
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          IMAGE_NAME: ${{ steps.meta.outputs.image }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "RENDER_DEPLOY_HOOK_URL secret is not set; skipping automatic Render trigger."
+            exit 0
+          fi
+
+          ENCODED_IMG=$(python3 -c 'import os, urllib.parse; img = os.environ["IMAGE_NAME"] + ":" + os.environ["IMAGE_TAG"]; print(urllib.parse.quote(img, safe=""))')
+          SEP="?"
+          case "$RENDER_DEPLOY_HOOK_URL" in
+            *\?*) SEP="&" ;;
+          esac
+
+          curl --fail-with-body -sS -X POST "${RENDER_DEPLOY_HOOK_URL}${SEP}imgURL=${ENCODED_IMG}"
+
+  package-extension:
+    name: Build Production Extension Bundle
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+
+      - name: Install dependencies
+        run: npm --prefix extension ci
+
+      - name: Build extension for production
+        env:
+          VITE_API_URL: ${{ vars.PROD_API_URL }}
+          VITE_WEB_APP_URL: ${{ vars.PROD_WEB_APP_URL }}
+        run: npm --prefix extension run build
+
+      - name: Archive extension dist
+        run: |
+          cd extension/dist
+          zip -r ../../linguaflow-extension-prod.zip .
+
+      - name: Upload production Extension artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linguaflow-extension-prod
+          path: linguaflow-extension-prod.zip
+          retention-days: 30
+

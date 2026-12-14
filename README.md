@@ -23,6 +23,7 @@
 - [Project Structure](#-project-structure)
 - [Tech Stack](#-tech-stack)
 - [Getting Started](#-getting-started)
+- [Deployment & CI/CD](#-deployment--cicd)
 - [Testing & Quality Verification](#-testing--quality-verification)
 - [Architectural Guardrails & Rules](#-architectural-guardrails--rules)
 - [Roadmap](#-roadmap)
@@ -156,6 +157,7 @@ LinguaFlow/
 │   ├── ARCHITECTURE.md        # Monolith architecture & data flows
 │   ├── DATA-SCHEMA.md         # 3-Layer Mongoose schema definitions
 │   ├── API-CONTRACTS.md       # Canonical REST request/response contracts
+│   ├── DEPLOYMENT.md          # Render, Vercel, GHCR, Terraform & GitHub Actions guide
 │   └── PROJECT-RULES.md       # Security, Manifest V3, and coding standards
 └── .agents/                   # Agent configurations, skills, and plugins
     └── plugins/linguaflow-team/
@@ -209,6 +211,19 @@ npm run dev        # Watches and builds extension into extension/dist/
 1. Open Google Chrome and navigate to `chrome://extensions/`.
 2. Enable **Developer mode** (top-right toggle).
 3. Click **Load unpacked** and select the `extension/dist/` directory.
+
+---
+
+## ☁️ Deployment & CI/CD
+
+LinguaFlow uses a split cloud deployment model tailored for each client and service:
+
+- **Backend:** Docker image (`linux/amd64`) stored in **public GHCR** (`ghcr.io/longlephanhai/linguaflow-backend`) and hosted on **Render**, managed as Infrastructure as Code via **Terraform** (`render-oss/render`).
+- **Frontend:** Deployed on **Vercel** as a static Vite SPA + PWA pointing to `VITE_API_URL`.
+- **Database:** Managed **MongoDB Atlas** cluster (`MONGODB_URI`).
+- **CI/CD:** **GitHub Actions** handles multi-app CI (`lint`, unit tests, MongoDB-backed E2E tests, builds), GHCR image publishing + Render Deploy Hook rollouts, Terraform `plan`/`apply`, and Chrome Extension `.zip` packaging.
+
+For the full architecture diagram, environment variable matrix, and step-by-step setup, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ---
 

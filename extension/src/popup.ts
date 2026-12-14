@@ -1,3 +1,5 @@
+const WEB_APP_URL = (import.meta.env.VITE_WEB_APP_URL || 'http://localhost:5173').replace(/\/+$/, '');
+
 document.addEventListener('DOMContentLoaded', () => {
   const badge = document.getElementById('auth-status-badge');
   const loggedInView = document.getElementById('logged-in-view');
@@ -81,6 +83,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Open Web App
   openAppBtn?.addEventListener('click', () => {
-    chrome.tabs.create({ url: 'http://localhost:5173/vocabulary' });
+    chrome.tabs.create({ url: `${WEB_APP_URL}/vocabulary` });
   });
 });

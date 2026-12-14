@@ -1,0 +1,16 @@
+service_name           = "linguaflow-api"
+plan                   = "free"
+region                 = "singapore"
+ghcr_image_url         = "ghcr.io/longlephanhai/linguaflow-backend"
+image_tag              = "latest"
+port                   = "10000"
+cors_origin            = "https://linguaflow.vercel.app,chrome-extension://*"
+jwt_expiration         = "15m"
+jwt_refresh_expiration = "7d"
+
+# Sensitive variables: pass via TF_VAR_* env vars or local terraform.tfvars (git-ignored)
+# mongodb_uri        = "mongodb+srv://..."
+# gemini_api_key     = "..."
+# jwt_secret         = "..."
+# jwt_refresh_secret = "..."
+

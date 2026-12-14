@@ -198,3 +198,11 @@ linguaflow/
 - **Client Architecture:** Configured via `vite-plugin-pwa` with custom Service Worker caching.
 - **Local Persistence:** Due review cards (`GET /review/due`) are cached in browser `IndexedDB`.
 - **Review Queue:** Flashcard review submissions during offline periods are saved to an offline mutation queue. When `window.navigator.onLine` fires, background sync replays queued `POST /review/:id/result` calls sequentially to update Mongoose.
+
+## 13. Deployment & CI/CD Topology
+
+See [DEPLOYMENT.md](./DEPLOYMENT.md) for the complete infrastructure and pipeline specification:
+- **Backend Hosting & IaC:** Containerized NestJS (`linux/amd64`) published to **public GHCR** (`ghcr.io/longlephanhai/linguaflow-backend`) and provisioned on **Render** via **Terraform** (`render-oss/render`).
+- **Frontend Hosting:** React + Vite PWA deployed on **Vercel** (`VITE_API_URL` + SPA fallback rewrite).
+- **Database:** Managed **MongoDB Atlas** cluster (`MONGODB_URI`).
+- **CI/CD:** **GitHub Actions** automates lint/unit/E2E checks across all 3 apps, builds and pushes backend Docker images to GHCR with Render Deploy Hook rollouts (`imgURL` pinned to commit SHA), and validates Terraform formatting/syntax under `infra/` (while `terraform apply` runs locally).

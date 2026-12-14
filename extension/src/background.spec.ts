@@ -60,11 +60,11 @@ describe('Extension Background Service Worker', () => {
     mockFetch = vi.fn();
     (globalThis as any).fetch = mockFetch;
 
-    // @ts-expect-error background.ts has no exports; imported for top-level chrome listener registration
     await import('./background.js');
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     (globalThis as any).chrome = originalChrome;
     (globalThis as any).fetch = originalFetch;
   });
@@ -350,5 +350,31 @@ describe('Extension Background Service Worker', () => {
       error: 'Transcript request timed out',
       code: 'NETWORK_ERROR',
     });
+  });
+
+  it('should use VITE_API_URL without trailing slashes when configured', async () => {
+    vi.resetModules();
+    vi.stubEnv('VITE_API_URL', 'https://linguaflow-api.onrender.com///');
+    await import('./background.js');
+
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 201,
+      json: async () => ({
+        success: true,
+        data: { sessionId: 'sess-prod', accuracyScore: 100 },
+      }),
+    });
+
+    const res = await sendMessage('RECORD_DICTATION_SESSION', { videoId: 'vid-prod' });
+
+    expect(res).toEqual({
+      ok: true,
+      data: { sessionId: 'sess-prod', accuracyScore: 100 },
+    });
+    expect(mockFetch).toHaveBeenCalledWith(
+      'https://linguaflow-api.onrender.com/dictation/sessions',
+      expect.objectContaining({ method: 'POST' }),
+    );
   });
 });

@@ -1,0 +1,125 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (Lint, Unit, E2E, Build)
+    runs-on: ubuntu-latest
+
+    services:
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --eval 'db.adminCommand(\"ping\")'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm --prefix backend ci
+
+      - name: Lint
+        run: npm --prefix backend run lint
+
+      - name: Unit tests
+        run: npm --prefix backend test
+
+      - name: E2E tests
+        env:
+          MONGODB_URI: mongodb://localhost:27017/linguaflow_test
+          JWT_SECRET: ci-test-jwt-secret-key-min-32-chars
+          JWT_REFRESH_SECRET: ci-test-jwt-refresh-secret-min-32-chars
+          GEMINI_API_KEY: ci-test-dummy-gemini-key
+        run: npm --prefix backend run test:e2e
+
+      - name: Build
+        run: npm --prefix backend run build
+
+  frontend:
+    name: Frontend (Lint, Test, Build)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm --prefix frontend ci
+
+      - name: Lint
+        run: npm --prefix frontend run lint
+
+      - name: Unit tests
+        run: npm --prefix frontend run test:run
+
+      - name: Build
+        run: npm --prefix frontend run build
+
+  extension:
+    name: Extension (Test, Build, Package)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+
+      - name: Install dependencies
+        run: npm --prefix extension ci
+
+      - name: Unit tests
+        run: npm --prefix extension test
+
+      - name: Build
+        run: npm --prefix extension run build
+
+      - name: Package Extension archive
+        run: |
+          cd extension/dist
+          zip -r ../../linguaflow-extension-ci.zip .
+
+      - name: Upload Extension artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linguaflow-extension-ci
+          path: linguaflow-extension-ci.zip
+          retention-days: 7
+
